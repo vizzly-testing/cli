@@ -1,6 +1,7 @@
 import { ExclamationTriangleIcon } from '@heroicons/react/24/outline';
 import { Alert } from '@vizzly-testing/bear-den';
 import {
+  ImageWithErrorBoundary,
   OnionSkinMode,
   OverlayMode,
   RegionOverlay,
@@ -11,8 +12,30 @@ import { buildDiffBands, readRegionBounds } from './diff-bands.js';
 import { DiffGutter, scrollBandIntoView } from './diff-gutter.jsx';
 import { DiffStepper } from './diff-stepper.jsx';
 import { withImageVersion } from './image-url.js';
+import { useZoomGestures } from './use-zoom-gestures.js';
 
-/** All comparison modes share one measured canvas and one zoom calculation. */
+// Space between the baseline and current panes, in screen pixels. It stays
+// the same at every zoom and leaves room for the diff gutter that sits left
+// of the current image.
+let SIDE_BY_SIDE_GAP = 32;
+
+let EMPTY_DIMENSIONS = {
+  width: 0,
+  height: 0,
+  imageWidth: 0,
+  imageHeight: 0,
+  baselineWidth: 0,
+  baselineHeight: 0,
+};
+
+/**
+ * All comparison modes share one measured canvas and one zoom calculation.
+ *
+ * Side by side, the baseline sits left of the current image in the same
+ * scroll container, and both panes zoom together. Fitting covers both: their
+ * widths add up, the taller image sets the height, and the gap comes off the
+ * room. Regions and the diff gutter stay in the current image's pixels.
+ */
 export function ScreenshotDisplay({
   comparison,
   viewMode = 'overlay',
@@ -24,6 +47,7 @@ export function ScreenshotDisplay({
   onDiffToggle,
   disableLoadingOverlay = false,
   zoom = 'fit-width',
+  onZoomChange,
   showRegions = false,
   className = '',
 }) {
@@ -32,26 +56,30 @@ export function ScreenshotDisplay({
   let [selectedBandId, setSelectedBandId] = useState(null);
   let [hoveredBandId, setHoveredBandId] = useState(null);
   let [imageStates, setImageStates] = useState(new Map());
-  let [dimensions, setDimensions] = useState({
-    width: 0,
-    height: 0,
-    imageWidth: 0,
-    imageHeight: 0,
-  });
+  let [dimensions, setDimensions] = useState(EMPTY_DIMENSIONS);
+  // Side by side needs a baseline to sit next to. Without one (a new
+  // screenshot) the current image renders on its own.
+  let isSideBySide =
+    viewMode === 'side-by-side' && Boolean(comparison.baseline);
 
   useEffect(() => {
     let container = containerRef.current;
     let measure = () => {
-      let images = [...container.querySelectorAll('img')];
+      let images = [...imageRef.current.querySelectorAll('img')];
       let image =
         images.find(image => getComputedStyle(image).position !== 'absolute') ||
         images[0];
       if (!image?.naturalWidth) return;
+      let baseline = isSideBySide
+        ? container.querySelector('[data-side-by-side-pane="baseline"] img')
+        : null;
       let next = {
         width: container.clientWidth,
         height: container.clientHeight,
         imageWidth: image.naturalWidth,
         imageHeight: image.naturalHeight,
+        baselineWidth: baseline?.naturalWidth || 0,
+        baselineHeight: baseline?.naturalHeight || 0,
       };
       setDimensions(previous =>
         Object.keys(next).every(key => previous[key] === next[key])
@@ -69,7 +97,7 @@ export function ScreenshotDisplay({
       observer.disconnect();
       container.removeEventListener('load', measure, true);
     };
-  }, []);
+  }, [isSideBySide]);
 
   let markImage = useCallback((key, state) => {
     setImageStates(previous => {
@@ -98,15 +126,28 @@ export function ScreenshotDisplay({
     ),
     diffImageUrl: withImageVersion(comparison.diff, comparison.timestamp),
   };
+  let gap = dimensions.baselineWidth ? SIDE_BY_SIDE_GAP : 0;
+  let contentWidth = dimensions.imageWidth + dimensions.baselineWidth;
+  let contentHeight = Math.max(
+    dimensions.imageHeight,
+    dimensions.baselineHeight
+  );
   let fitWidth = Math.max(
     0.01,
-    Math.min((dimensions.width - 40) / (dimensions.imageWidth || 1), 1)
+    Math.min((dimensions.width - 40 - gap) / (contentWidth || 1), 1)
   );
   let fitScreen = Math.max(
     0.01,
-    Math.min(fitWidth, (dimensions.height - 40) / (dimensions.imageHeight || 1))
+    Math.min(fitWidth, (dimensions.height - 40) / (contentHeight || 1))
   );
   let scale = { fit: fitScreen, 'fit-width': fitWidth }[zoom] ?? zoom;
+  useZoomGestures({
+    containerRef,
+    contentRef: imageRef,
+    zoom,
+    scale,
+    onZoomChange,
+  });
   let modeProps = {
     ...imageUrls,
     screenshot,
@@ -189,43 +230,82 @@ export function ScreenshotDisplay({
     <div className={`relative h-full ${className}`}>
       <div
         ref={containerRef}
-        className="relative h-full overflow-auto bg-[var(--bd-surface)]"
+        className="review-canvas relative h-full overflow-auto bg-[var(--bd-surface)]"
         data-testid="screenshot-canvas"
+        data-view-mode={
+          viewMode === 'side-by-side' && !isSideBySide ? 'overlay' : viewMode
+        }
       >
         <div
           className="relative flex items-start justify-center p-5"
           style={{
+            columnGap: SIDE_BY_SIDE_GAP,
             minWidth: Math.max(
               dimensions.width,
-              dimensions.imageWidth * scale + 40
+              contentWidth * scale + gap + 40
             ),
-            minHeight: Math.max(
-              dimensions.height,
-              dimensions.imageHeight * scale + 40
-            ),
+            minHeight: Math.max(dimensions.height, contentHeight * scale + 40),
           }}
         >
+          {isSideBySide && (
+            <div
+              className="relative shrink-0"
+              data-side-by-side-pane="baseline"
+            >
+              <div
+                className="relative inline-block"
+                style={{ zoom: scale }}
+                data-zoom-anchor
+              >
+                <ImageWithErrorBoundary
+                  imageKey={baselineKey}
+                  url={imageUrls.baselineImageUrl}
+                  alt="Baseline"
+                  position="relative"
+                  loading="eager"
+                  onError={onImageError}
+                  onLoad={onImageLoad}
+                  imageErrors={imageErrors}
+                  screenshot={screenshot}
+                />
+              </div>
+              <PaneLabel>Baseline</PaneLabel>
+            </div>
+          )}
           <div
-            ref={imageRef}
-            className="relative inline-block shrink-0"
-            style={{ zoom: scale }}
+            className="relative shrink-0"
+            data-side-by-side-pane={isSideBySide ? 'current' : undefined}
           >
-            {viewer}
-            <RegionOverlay
-              imageWidth={dimensions.imageWidth}
-              imageHeight={dimensions.imageHeight}
-              regions={regions}
-              labelMode={showRegions ? 'subtle' : 'none'}
-            />
-            <DiffGutter
-              bands={bands}
-              imageWidth={dimensions.imageWidth}
-              imageHeight={dimensions.imageHeight}
-              scale={scale}
-              activeBandId={activeId}
-              onHoverBand={setHoveredBandId}
-              onSelectBand={selectBand}
-            />
+            <div
+              ref={imageRef}
+              className="relative inline-block shrink-0"
+              style={{ zoom: scale }}
+              data-zoom-anchor
+            >
+              {viewer}
+              <RegionOverlay
+                imageWidth={dimensions.imageWidth}
+                imageHeight={dimensions.imageHeight}
+                regions={regions}
+                labelMode={showRegions ? 'subtle' : 'none'}
+              />
+              <DiffGutter
+                bands={bands}
+                imageWidth={dimensions.imageWidth}
+                imageHeight={dimensions.imageHeight}
+                scale={scale}
+                activeBandId={activeId}
+                onHoverBand={setHoveredBandId}
+                onSelectBand={selectBand}
+              />
+            </div>
+            {isSideBySide && (
+              <PaneLabel>
+                {showDiffOverlay && comparison.diff
+                  ? 'Current · changes'
+                  : 'Current'}
+              </PaneLabel>
+            )}
           </div>
         </div>
         {!disableLoadingOverlay && !imageStates.has(currentKey) && (
@@ -264,5 +344,21 @@ export function ScreenshotDisplay({
         onSelectBand={selectBand}
       />
     </div>
+  );
+}
+
+/**
+ * Names a side-by-side pane. It sits outside the zoomed image so it reads
+ * the same at every zoom, and ignores the pointer so clicks still reach the
+ * image beneath it.
+ */
+function PaneLabel({ children }) {
+  return (
+    <span
+      className="pointer-events-none absolute top-2 left-2 z-20 rounded-[var(--bd-radius-sm)] bg-black/70 px-2 py-1 text-xs font-medium text-white"
+      data-testid="side-by-side-label"
+    >
+      {children}
+    </span>
   );
 }

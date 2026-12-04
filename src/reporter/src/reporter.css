@@ -327,12 +327,8 @@ body {
 }
 
 /* ============================================
-   COMPARISON VIEWER STYLES (legacy - may be removable)
+   COMPARISON VIEWER STYLES
    ============================================ */
-
-.comparison-viewer {
-  @apply relative flex justify-center;
-}
 
 /* Filmstrip scroll behavior */
 .filmstrip-scroll {
@@ -405,6 +401,14 @@ body {
 .review-fullscreen button:focus-visible {
   outline: 2px solid var(--bd-focus-ring);
   outline-offset: -2px;
+}
+
+/* The diff overlay is visual only. Clicks fall through to the current image,
+   so showing or hiding it between the presses of a double-click doesn't
+   change the click target, which would stop the browser from treating them
+   as a double-click. */
+.review-canvas img[alt='Diff'] {
+  pointer-events: none;
 }
 
 .review-properties {

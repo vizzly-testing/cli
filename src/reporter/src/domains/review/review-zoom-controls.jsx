@@ -5,6 +5,8 @@ import {
 import { Dropdown, DropdownItem, IconButton } from '@vizzly-testing/bear-den';
 import { stepReviewZoom } from './review.js';
 
+let modifierKey = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl';
+
 let presets = [
   { value: 'fit-width', label: 'Fit width' },
   { value: 'fit', label: 'Fit to screen' },
@@ -33,7 +35,7 @@ export function ReviewZoomControls({ zoom, onChange }) {
         align="end"
         trigger={label}
         triggerClassName="review-zoom-trigger"
-        width="w-44"
+        width="w-56"
       >
         {presets.map(preset => (
           <DropdownItem
@@ -45,6 +47,10 @@ export function ReviewZoomControls({ zoom, onChange }) {
             {preset.label}
           </DropdownItem>
         ))}
+        <p className="mt-1 border-t border-[var(--bd-border-subtle)] px-2 pt-2 pb-1 text-[11px] leading-4 text-[var(--bd-text-muted)]">
+          Double-click the screenshot to zoom. Pinch or hold {modifierKey} and
+          scroll to zoom around the pointer.
+        </p>
       </Dropdown>
       <IconButton
         icon={MagnifyingGlassPlusIcon}

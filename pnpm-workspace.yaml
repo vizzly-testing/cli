@@ -25,6 +25,8 @@ minimumReleaseAgeStrict: true
 minimumReleaseAgeIgnoreMissingTime: false
 # Allow these exact security fixes and required dependencies without waiting.
 minimumReleaseAgeExclude:
+  # First-party review UI; the reporter needs its side-by-side mode.
+  - '@vizzly-testing/bear-den@0.1.7'
   - '@isaacs/nonrecursive-glob-match@1.0.3'
   - body-parser@2.4.0
   - fast-uri@3.1.9

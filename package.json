@@ -95,7 +95,7 @@
     "registry": "https://registry.npmjs.org/"
   },
   "dependencies": {
-    "@vizzly-testing/bear-den": "0.1.6",
+    "@vizzly-testing/bear-den": "0.1.7",
     "@vizzly-testing/honeydiff": "^0.17.0",
     "ansis": "^4.4.0",
     "commander": "^15.0.0",

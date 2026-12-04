@@ -156,11 +156,13 @@ function FullscreenViewerInner({
     a: onAccept ? approve : undefined,
     r: onReject ? reject : undefined,
     d: toggleDiff,
+    // T flips into Toggle from any mode, and back to Overlay from Toggle.
     t: () =>
-      setViewMode(current => (current === 'overlay' ? 'toggle' : 'overlay')),
+      setViewMode(current => (current === 'toggle' ? 'overlay' : 'toggle')),
     1: () => setViewMode('overlay'),
     2: () => setViewMode('toggle'),
     3: () => setViewMode('onion-skin'),
+    4: () => setViewMode('side-by-side'),
   });
 
   useEffect(() => {
@@ -374,6 +376,7 @@ function FullscreenViewerInner({
             onionSkinPosition={onionSkinPosition}
             onOnionSkinChange={setOnionSkinPosition}
             zoom={zoom}
+            onZoomChange={setZoom}
             showRegions={showRegions}
             disableLoadingOverlay
             className="w-full h-full"

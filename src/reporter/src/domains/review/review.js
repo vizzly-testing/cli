@@ -2,9 +2,12 @@ export function getComparisonId(comparison) {
   return comparison?.id || comparison?.signature || comparison?.name;
 }
 
+export let MIN_REVIEW_ZOOM = 0.1;
+export let MAX_REVIEW_ZOOM = 3;
+
 export function stepReviewZoom(zoom, step) {
   if (typeof zoom !== 'number') return step > 0 ? 0.75 : 0.5;
-  return Math.max(0.1, Math.min(3, zoom + step));
+  return Math.max(MIN_REVIEW_ZOOM, Math.min(MAX_REVIEW_ZOOM, zoom + step));
 }
 
 export function getReviewState(comparison) {

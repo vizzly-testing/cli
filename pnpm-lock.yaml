@@ -19,8 +19,8 @@ importers:
   .:
     dependencies:
       '@vizzly-testing/bear-den':
-        specifier: 0.1.6
-        version: 0.1.6(@heroicons/react@2.2.0(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(tailwindcss@4.3.4)
+        specifier: 0.1.7
+        version: 0.1.7(@heroicons/react@2.2.0(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(tailwindcss@4.3.4)
       '@vizzly-testing/honeydiff':
         specifier: ^0.17.0
         version: 0.17.0
@@ -3095,8 +3095,8 @@ packages:
   '@vitest/utils@5.0.5':
     resolution: {integrity: sha512-/rBu7gzLDQI/SC79Tn98b5DwOgaHU/Gt4I9OVeP3YofzNaYtbImRCOJQmT1S6vOJg9gEIlWC+r3QxKkjuSa1nQ==}
 
-  '@vizzly-testing/bear-den@0.1.6':
-    resolution: {integrity: sha512-+4/33CSuf1dUQhVsSVRmyix4DG/v/EEkFhN7K5uT0cg0nZdhlh4dedJbQfHcUaVRgJd0S3zR1f5w8Pi8PQd4JA==}
+  '@vizzly-testing/bear-den@0.1.7':
+    resolution: {integrity: sha512-5AmMDx0CLB6aXyhddilWni89rIavF5rCvVHkiixQLLI28XRJmK0JGHEmhT76kkRpZaSRd9uDmbm/WLFI/SxI2g==}
     peerDependencies:
       '@heroicons/react': ^2.0.0
       react: ^18.0.0 || ^19.0.0
@@ -10725,7 +10725,7 @@ snapshots:
       convert-source-map: 2.0.0
       tinyrainbow: 3.2.0
 
-  '@vizzly-testing/bear-den@0.1.6(@heroicons/react@2.2.0(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(tailwindcss@4.3.4)':
+  '@vizzly-testing/bear-den@0.1.7(@heroicons/react@2.2.0(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(tailwindcss@4.3.4)':
     dependencies:
       downshift: 9.4.0(react@19.3.1)
       tailwind-merge: 3.7.0

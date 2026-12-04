@@ -1,10 +1,3 @@
-export const VIEW_MODES = {
-  OVERLAY: 'overlay',
-  TOGGLE: 'toggle',
-  ONION: 'onion',
-  SIDE_BY_SIDE: 'side-by-side',
-};
-
 export const FILTER_TYPES = {
   ALL: 'all',
   FAILED: 'failed',

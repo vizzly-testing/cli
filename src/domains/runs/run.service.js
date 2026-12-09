@@ -1,4 +1,5 @@
 import { getAppBaseUrl } from '../../shared/api-url.js';
+import { getCleanCheckout } from '../../shared/git.js';
 import { normalizeSetBaseline } from './run.normalizers.js';
 import {
   hasApiKey,
@@ -65,7 +66,15 @@ export async function createBuild({ runOptions, tdd, config, deps }) {
   }
 
   let client = createApiClient(clientOptions);
-  let payload = buildApiBuildPayload(runOptions, config._comparisonOverrides);
+  let checkout =
+    runOptions.pullRequestNumber && !runOptions.parallelId
+      ? await getCleanCheckout()
+      : null;
+  let payload = buildApiBuildPayload(
+    runOptions,
+    config._comparisonOverrides,
+    checkout
+  );
   let buildResult = await createApiBuild(client, payload, config.projectQuery);
 
   if (!buildResult?.id) {

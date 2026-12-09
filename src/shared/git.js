@@ -32,6 +32,30 @@ export async function getCurrentCommitSha(cwd = process.cwd()) {
   }
 }
 
+// Capture the checked-out tree independently of the commit used for PR checks.
+export async function getCleanCheckout(cwd = process.cwd()) {
+  try {
+    let changes = await runGit(
+      [
+        'status',
+        '--porcelain=v1',
+        '--untracked-files=no',
+        '--ignore-submodules=none',
+      ],
+      cwd
+    );
+    if (changes) return null;
+    let [commitSha, treeSha] = (
+      await runGit(['rev-parse', 'HEAD', 'HEAD^{tree}'], cwd)
+    ).split('\n');
+    if (!/^[0-9a-f]{40}$/.test(commitSha) || !/^[0-9a-f]{40}$/.test(treeSha))
+      return null;
+    return { commitSha, treeSha };
+  } catch {
+    return null;
+  }
+}
+
 export async function getCurrentBranch(cwd = process.cwd()) {
   try {
     return await runGit(['rev-parse', '--abbrev-ref', 'HEAD'], cwd);

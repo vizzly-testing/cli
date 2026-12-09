@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
@@ -146,6 +147,55 @@ async function withApiServer(callback, options = {}) {
 }
 
 describe('commands/run CLI', () => {
+  it('reports the clean tree tested by a PR run independently of its PR head', async t => {
+    let cwd = createWorkspace();
+    t.after(() => rmSync(cwd, { recursive: true, force: true }));
+    let git = (...args) =>
+      execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
+    git('init', '-q');
+    writeFileSync(join(cwd, 'screen.txt'), 'the tested screen');
+    git('add', 'screen.txt');
+    git(
+      '-c',
+      'user.name=Visual Tester',
+      '-c',
+      'user.email=tests@example.test',
+      '-c',
+      'commit.gpgsign=false',
+      'commit',
+      '-qm',
+      'Create tested checkout'
+    );
+    let headSha = 'a'.repeat(40);
+    await withApiServer(async ({ apiUrl, requests }) => {
+      let run = async () => {
+        let result = await runCLI(['run', 'node -e "process.exit(0)"'], {
+          cwd,
+          env: {
+            VIZZLY_API_URL: apiUrl,
+            VIZZLY_TOKEN: 'vzt_test_token',
+            VIZZLY_PR_NUMBER: '42',
+            VIZZLY_COMMIT_SHA: headSha,
+          },
+        });
+        assert.equal(result.code, 0, result.stderr);
+        return requests.findLast(
+          request =>
+            request.method === 'POST' && request.url === '/api/sdk/builds'
+        )?.json.build;
+      };
+      let clean = await run();
+      assert.equal(clean.commit_sha, headSha);
+      assert.equal(clean.checkout_commit_sha, git('rev-parse', 'HEAD'));
+      assert.equal(clean.checkout_tree_sha, git('rev-parse', 'HEAD^{tree}'));
+
+      writeFileSync(join(cwd, 'screen.txt'), 'dirty tracked input');
+      let dirty = await run();
+      assert.equal(dirty.checkout_tree_sha, undefined);
+      assert.equal(dirty.checkout_commit_sha, undefined);
+    });
+  });
+
   for (let tokenContextStatus of [401, 403, 404, 500, 503]) {
     for (let scenario of [
       { json: false, exitCode: 0 },

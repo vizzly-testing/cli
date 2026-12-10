@@ -2,9 +2,14 @@
  * Build API build payload from options
  * @param {Object} options - Run options
  * @param {Object} [comparisonConfig] - Comparison configuration (threshold, minClusterSize)
+ * @param {Object|null} [checkout] - Clean tracked checkout that will run the tests
  * @returns {Object} Build payload for API
  */
-export function buildApiBuildPayload(options, comparisonConfig = null) {
+export function buildApiBuildPayload(
+  options,
+  comparisonConfig = null,
+  checkout = null
+) {
   let payload = {
     name: options.buildName || `Test Run ${new Date().toISOString()}`,
     branch: options.branch || 'main',
@@ -15,6 +20,10 @@ export function buildApiBuildPayload(options, comparisonConfig = null) {
     commit_author_email: options.commitAuthorEmail,
     github_pull_request_number: options.pullRequestNumber,
     parallel_id: options.parallelId,
+    ...(checkout && {
+      checkout_commit_sha: checkout.commitSha,
+      checkout_tree_sha: checkout.treeSha,
+    }),
   };
 
   // Only include metadata if we have meaningful config to send

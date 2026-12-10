@@ -37,6 +37,11 @@ export function buildBuildPayload(options) {
       options.pullRequestNumber || options.github_pull_request_number;
   }
 
+  if (options.checkout_commit_sha && options.checkout_tree_sha) {
+    payload.checkout_commit_sha = options.checkout_commit_sha;
+    payload.checkout_tree_sha = options.checkout_tree_sha;
+  }
+
   if (options.parallelId || options.parallel_id) {
     payload.parallel_id = options.parallelId || options.parallel_id;
   }

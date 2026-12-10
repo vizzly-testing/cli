@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
@@ -47,6 +48,9 @@ async function withApiServer(callback, options = {}) {
       method: req.method,
       url: req.url,
       json: body ? JSON.parse(body) : null,
+      ...(req.headers['vizzly-checkout-tree'] && {
+        checkoutTree: req.headers['vizzly-checkout-tree'],
+      }),
     });
     res.setHeader('content-type', 'application/json');
 
@@ -59,6 +63,16 @@ async function withApiServer(callback, options = {}) {
       }
 
       res.end(JSON.stringify({ id: buildId, url: buildUrl }));
+      return;
+    }
+
+    if (
+      req.method === 'POST' &&
+      req.url === `/api/sdk/builds/${buildId}/screenshots`
+    ) {
+      res.end(
+        JSON.stringify({ upload_required: !JSON.parse(body).image_data })
+      );
       return;
     }
 
@@ -146,6 +160,120 @@ async function withApiServer(callback, options = {}) {
 }
 
 describe('commands/run CLI', () => {
+  it('reports the clean tree tested by a PR run independently of its PR head', async t => {
+    let cwd = createWorkspace();
+    t.after(() => rmSync(cwd, { recursive: true, force: true }));
+    let git = (...args) =>
+      execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
+    git('init', '-q');
+    writeFileSync(join(cwd, 'screen.txt'), 'the tested screen');
+    git('add', 'screen.txt');
+    git(
+      '-c',
+      'user.name=Visual Tester',
+      '-c',
+      'user.email=tests@example.test',
+      '-c',
+      'commit.gpgsign=false',
+      'commit',
+      '-qm',
+      'Create tested checkout'
+    );
+    let headSha = 'a'.repeat(40);
+    await withApiServer(async ({ apiUrl, requests }) => {
+      let run = async () => {
+        let result = await runCLI(['run', 'node -e "process.exit(0)"'], {
+          cwd,
+          env: {
+            VIZZLY_API_URL: apiUrl,
+            VIZZLY_TOKEN: 'vzt_test_token',
+            VIZZLY_PR_NUMBER: '42',
+            VIZZLY_COMMIT_SHA: headSha,
+          },
+        });
+        assert.equal(result.code, 0, result.stderr);
+        return requests.findLast(
+          request =>
+            request.method === 'POST' && request.url === '/api/sdk/builds'
+        )?.json.build;
+      };
+      let clean = await run();
+      assert.equal(clean.commit_sha, headSha);
+      assert.equal(clean.checkout_commit_sha, git('rev-parse', 'HEAD'));
+      assert.equal(clean.checkout_tree_sha, git('rev-parse', 'HEAD^{tree}'));
+
+      writeFileSync(join(cwd, 'screen.txt'), 'dirty tracked input');
+      let dirty = await run();
+      assert.equal(dirty.checkout_tree_sha, undefined);
+      assert.equal(dirty.checkout_commit_sha, undefined);
+    });
+  });
+
+  it('attaches the same tested tree to a parallel build and to its screenshot uploads', async t => {
+    let cwd = createWorkspace();
+    t.after(() => rmSync(cwd, { recursive: true, force: true }));
+    let git = (...args) =>
+      execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
+    git('init', '-q');
+    writeFileSync(join(cwd, 'screen.txt'), 'the tested screen');
+    git('add', 'screen.txt');
+    git(
+      '-c',
+      'user.name=Visual Tester',
+      '-c',
+      'user.email=tests@example.test',
+      '-c',
+      'commit.gpgsign=false',
+      'commit',
+      '-qm',
+      'Create tested checkout'
+    );
+    let image = readFileSync(
+      new URL(
+        '../../reporter/fixtures/images/screenshots/homepage-mobile.png',
+        import.meta.url
+      )
+    ).toString('base64');
+    writeFileSync(
+      join(cwd, 'capture.js'),
+      `
+      let response = await fetch(process.env.VIZZLY_SERVER_URL + '/screenshot', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: 'Checkout', image: '${image}', type: 'base64' }),
+      });
+      if (!response.ok) throw new Error(await response.text());
+    `
+    );
+    await withApiServer(async ({ apiUrl, requests }) => {
+      let result = await runCLI(['--json', 'run', 'node capture.js'], {
+        cwd,
+        env: {
+          VIZZLY_API_URL: apiUrl,
+          VIZZLY_TOKEN: 'vzt_test_token',
+          VIZZLY_PORT: String(await getFreePort()),
+          VIZZLY_PR_NUMBER: '42',
+          VIZZLY_PARALLEL_ID: 'parallel-pr-42',
+        },
+      });
+      assert.equal(result.code, 0, result.stderr);
+      let build = requests.find(
+        request =>
+          request.method === 'POST' && request.url === '/api/sdk/builds'
+      )?.json.build;
+      let tree = git('rev-parse', 'HEAD^{tree}');
+      assert.equal(build.parallel_id, 'parallel-pr-42');
+      assert.equal(build.checkout_tree_sha, tree);
+      let screenshotRequests = requests.filter(
+        request => request.url === `/api/sdk/builds/${buildId}/screenshots`
+      );
+      assert.equal(screenshotRequests.length, 2);
+      assert.ok(
+        screenshotRequests.every(request => request.checkoutTree === tree)
+      );
+    });
+  });
+
   for (let tokenContextStatus of [401, 403, 404, 500, 503]) {
     for (let scenario of [
       { json: false, exitCode: 0 },

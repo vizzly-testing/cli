@@ -135,6 +135,205 @@ describe('utils/ci-env', () => {
     });
   });
 
+  describe('supported CI providers', () => {
+    for (let [provider, marker, commitVariable] of [
+      ['github-actions', 'GITHUB_ACTIONS', 'GITHUB_SHA'],
+      ['gitlab-ci', 'GITLAB_CI', 'CI_COMMIT_SHA'],
+      ['circleci', 'CIRCLECI', 'CIRCLE_SHA1'],
+      ['travis-ci', 'TRAVIS', 'TRAVIS_COMMIT'],
+      ['buildkite', 'BUILDKITE', 'BUILDKITE_COMMIT'],
+      ['drone-ci', 'DRONE', 'DRONE_COMMIT_SHA'],
+      ['jenkins', 'JENKINS_URL', 'GIT_COMMIT'],
+      ['azure-devops', 'TF_BUILD', 'BUILD_SOURCEVERSION'],
+      [
+        'aws-codebuild',
+        'CODEBUILD_BUILD_ID',
+        'CODEBUILD_RESOLVED_SOURCE_VERSION',
+      ],
+      ['appveyor', 'APPVEYOR', 'APPVEYOR_REPO_COMMIT'],
+      ['semaphore', 'SEMAPHORE', 'SEMAPHORE_GIT_SHA'],
+      ['wercker', 'WERCKER', 'WERCKER_GIT_COMMIT'],
+      ['bitbucket-pipelines', 'BITBUCKET_BUILD_NUMBER', 'BITBUCKET_COMMIT'],
+      ['heroku-ci', 'HEROKU_TEST_RUN_ID', 'HEROKU_TEST_RUN_COMMIT_VERSION'],
+    ]) {
+      it(`detects the build commit from ${provider}`, () => {
+        process.env[marker] = '1';
+        process.env[commitVariable] = 'a'.repeat(40);
+        process.env.COMMIT_SHA = 'b'.repeat(40);
+        let otherProviderVariable =
+          provider === 'gitlab-ci' ? 'CIRCLE_SHA1' : 'CI_COMMIT_SHA';
+        process.env[otherProviderVariable] = 'c'.repeat(40);
+        assert.equal(getCIProvider(), provider);
+        assert.equal(getCommit(), 'a'.repeat(40));
+        assert.equal(getPullRequestNumber(), null);
+      });
+    }
+
+    for (let [provider, values] of [
+      [
+        'GitLab merged results',
+        {
+          CI_MERGE_REQUEST_IID: '31',
+          CI_MERGE_REQUEST_ID: '909',
+          CI_MERGE_REQUEST_SOURCE_BRANCH_SHA: 'head',
+          CI_COMMIT_SHA: 'merge',
+          CI_MERGE_REQUEST_SOURCE_BRANCH_NAME: 'feature',
+        },
+      ],
+      [
+        'GitLab with a GitHub PR',
+        {
+          CI_EXTERNAL_PULL_REQUEST_IID: '31',
+          CI_EXTERNAL_PULL_REQUEST_SOURCE_BRANCH_SHA: 'head',
+          CI_COMMIT_SHA: 'merge',
+          CI_EXTERNAL_PULL_REQUEST_SOURCE_BRANCH_NAME: 'feature',
+        },
+      ],
+      [
+        'Travis CI',
+        {
+          TRAVIS_PULL_REQUEST: '31',
+          TRAVIS_PULL_REQUEST_SHA: 'head',
+          TRAVIS_COMMIT: 'merge',
+          TRAVIS_PULL_REQUEST_BRANCH: 'feature',
+          TRAVIS_BRANCH: 'main',
+        },
+      ],
+      [
+        'Jenkins PR plugin',
+        {
+          ghprbPullId: '31',
+          ghprbActualCommit: 'head',
+          GIT_COMMIT: 'merge',
+          ghprbSourceBranch: 'feature',
+          BRANCH_NAME: 'PR-31',
+        },
+      ],
+      [
+        'Jenkins multibranch',
+        {
+          JENKINS_URL: 'https://jenkins.example.test',
+          CHANGE_ID: '31',
+          GIT_COMMIT: 'head',
+          CHANGE_BRANCH: 'feature',
+          BRANCH_NAME: 'PR-31',
+        },
+      ],
+      [
+        'Azure Pipelines',
+        {
+          SYSTEM_PULLREQUEST_PULLREQUESTNUMBER: '31',
+          SYSTEM_PULLREQUEST_PULLREQUESTID: '909',
+          SYSTEM_PULLREQUEST_SOURCECOMMITID: 'head',
+          BUILD_SOURCEVERSION: 'merge',
+          SYSTEM_PULLREQUEST_SOURCEBRANCH: 'refs/heads/feature',
+          BUILD_SOURCEBRANCH: 'refs/pull/31/merge',
+        },
+      ],
+      [
+        'AppVeyor',
+        {
+          APPVEYOR_PULL_REQUEST_NUMBER: '31',
+          APPVEYOR_PULL_REQUEST_HEAD_COMMIT: 'head',
+          APPVEYOR_REPO_COMMIT: 'merge',
+          APPVEYOR_PULL_REQUEST_HEAD_REPO_BRANCH: 'feature',
+          APPVEYOR_REPO_BRANCH: 'main',
+        },
+      ],
+      [
+        'Semaphore',
+        {
+          SEMAPHORE_GIT_PR_NUMBER: '31',
+          SEMAPHORE_GIT_PR_SHA: 'head',
+          SEMAPHORE_GIT_SHA: 'merge',
+          SEMAPHORE_GIT_WORKING_BRANCH: 'feature',
+          SEMAPHORE_GIT_BRANCH: 'main',
+        },
+      ],
+      [
+        'AWS CodeBuild',
+        {
+          CODEBUILD_WEBHOOK_TRIGGER: 'pr/31',
+          CODEBUILD_RESOLVED_SOURCE_VERSION: 'head',
+          CODEBUILD_WEBHOOK_HEAD_REF: 'refs/heads/feature',
+        },
+      ],
+      [
+        'Bitbucket Pipelines',
+        {
+          BITBUCKET_PR_ID: '31',
+          BITBUCKET_COMMIT: 'head',
+          BITBUCKET_BRANCH: 'feature',
+        },
+      ],
+      [
+        'CircleCI',
+        {
+          CIRCLE_PULL_REQUEST: 'https://github.com/org/repo/pull/31',
+          CIRCLE_SHA1: 'head',
+          CIRCLE_BRANCH: 'feature',
+        },
+      ],
+      [
+        'Buildkite',
+        {
+          BUILDKITE_PULL_REQUEST: '31',
+          BUILDKITE_COMMIT: 'head',
+          BUILDKITE_BRANCH: 'feature',
+        },
+      ],
+      [
+        'Drone CI',
+        {
+          DRONE_PULL_REQUEST: '31',
+          DRONE_COMMIT_SHA: 'head',
+          DRONE_SOURCE_BRANCH: 'feature',
+          DRONE_BRANCH: 'main',
+        },
+      ],
+    ]) {
+      it(`extracts PR number, source branch and commit from ${provider}`, () => {
+        Object.assign(process.env, values);
+        assert.equal(getPullRequestNumber(), 31);
+        assert.equal(getBranch(), 'feature');
+        assert.equal(getCommit(), 'head');
+        assert.equal(getPullRequestHeadSha(), 'head');
+      });
+    }
+
+    it('uses Azure PR source metadata even when a Jenkins commit is also set', () => {
+      process.env.TF_BUILD = 'True';
+      process.env.GIT_COMMIT = 'unrelated-commit';
+      process.env.BUILD_SOURCEVERSION = 'merge';
+      process.env.SYSTEM_PULLREQUEST_SOURCECOMMITID = 'head';
+      assert.equal(getCommit(), 'head');
+    });
+
+    it('reads the PR number and head for GitHub pull_request_target events', () => {
+      process.env.GITHUB_ACTIONS = 'true';
+      process.env.GITHUB_EVENT_NAME = 'pull_request_target';
+      process.env.GITHUB_REF = 'refs/heads/main';
+      process.env.GITHUB_SHA = 'base';
+      process.env.GITHUB_HEAD_REF = 'feature';
+      process.env.GITHUB_EVENT_PATH = ciEnv.createEventFile({
+        number: 31,
+        pull_request: { head: { sha: 'head' } },
+      });
+
+      assert.equal(getPullRequestNumber(), 31);
+      assert.equal(getBranch(), 'feature');
+      assert.equal(getCommit(), 'head');
+    });
+
+    it('honors both explicit SHA overrides in precedence order', () => {
+      process.env.BUILDKITE_COMMIT = 'inferred';
+      process.env.VIZZLY_PR_HEAD_SHA = 'pr-override';
+      assert.equal(getCommit(), 'pr-override');
+      process.env.VIZZLY_COMMIT_SHA = 'build-override';
+      assert.equal(getCommit(), 'build-override');
+    });
+  });
+
   describe('getCommitMessage', () => {
     it('returns null when no CI env vars set', () => {
       assert.strictEqual(getCommitMessage(), null);

@@ -45,6 +45,7 @@ export async function startServer({
   buildId = null,
   tddMode = false,
   setBaseline = false,
+  checkoutTreeSha,
   projectRoot,
   services = {},
   deps,
@@ -73,7 +74,12 @@ export async function startServer({
     await handler.initialize();
   } else {
     let client = handlerMode.clientOptions
-      ? createApiClient(handlerMode.clientOptions)
+      ? createApiClient({
+          ...handlerMode.clientOptions,
+          ...(checkoutTreeSha && {
+            headers: { 'Vizzly-Checkout-Tree': checkoutTreeSha },
+          }),
+        })
       : null;
     handler = createApiHandler(client);
   }

@@ -49,7 +49,7 @@ import {
  * @param {Object} options.deps.output - Output utilities
  * @returns {Promise<string>} Build ID
  */
-export async function createBuild({ runOptions, tdd, config, deps }) {
+export async function createBuild({ runOptions, tdd, config, deps, checkout }) {
   let { buildManager, createApiClient, createApiBuild, output } = deps;
 
   if (tdd) {
@@ -66,10 +66,9 @@ export async function createBuild({ runOptions, tdd, config, deps }) {
   }
 
   let client = createApiClient(clientOptions);
-  let checkout =
-    runOptions.pullRequestNumber && !runOptions.parallelId
-      ? await getCleanCheckout()
-      : null;
+  if (checkout === undefined && runOptions.pullRequestNumber) {
+    checkout = await getCleanCheckout();
+  }
   let payload = buildApiBuildPayload(
     runOptions,
     config._comparisonOverrides,
@@ -356,10 +355,13 @@ export async function runTests({ runOptions, config, setupError, deps }) {
   try {
     if (setupError) throw setupError;
 
+    let checkout =
+      !tdd && runOptions.pullRequestNumber ? await getCleanCheckout() : null;
     buildId = await createBuild({
       runOptions,
       tdd,
       config,
+      checkout,
       deps: { buildManager, createApiClient, createApiBuild, output },
     });
 
@@ -381,7 +383,12 @@ export async function runTests({ runOptions, config, setupError, deps }) {
 
     // Start server
     setBaseline = normalizeSetBaseline(runOptions);
-    await serverManager.start(buildId, tdd, setBaseline);
+    await serverManager.start(
+      buildId,
+      tdd,
+      setBaseline,
+      runOptions.parallelId ? checkout?.treeSha : undefined
+    );
 
     if (onServerReady) {
       onServerReady({ port: config.server?.port, buildId, tdd });

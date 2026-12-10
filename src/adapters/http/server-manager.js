@@ -32,12 +32,13 @@ export function createServerManager(config, services = {}, options = {}) {
   };
 
   return {
-    async start(buildId, tddMode, setBaseline) {
+    async start(buildId, tddMode, setBaseline, checkoutTreeSha) {
       let result = await startServer({
         config,
         buildId,
         tddMode,
         setBaseline,
+        checkoutTreeSha,
         projectRoot,
         services,
         deps,

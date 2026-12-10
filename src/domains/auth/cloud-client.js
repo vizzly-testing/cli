@@ -92,7 +92,7 @@ export function createApiClient(options = {}) {
       token,
       userAgent,
       contentType: fetchOptions.headers?.['Content-Type'],
-      extra: fetchOptions.headers || {},
+      extra: { ...options.headers, ...fetchOptions.headers },
     });
 
     let response;

@@ -57,77 +57,77 @@ export function getBranch() {
     process.env.VIZZLY_BRANCH || // Vizzly override
     process.env.GITHUB_HEAD_REF || // GitHub Actions (for PRs)
     process.env.GITHUB_REF_NAME || // GitHub Actions (for pushes)
+    process.env.CI_MERGE_REQUEST_SOURCE_BRANCH_NAME || // GitLab CI merge requests
+    process.env.CI_EXTERNAL_PULL_REQUEST_SOURCE_BRANCH_NAME ||
     process.env.CI_COMMIT_REF_NAME || // GitLab CI
     process.env.CIRCLE_BRANCH || // CircleCI
+    process.env.TRAVIS_PULL_REQUEST_BRANCH ||
     process.env.TRAVIS_BRANCH || // Travis CI
     process.env.BUILDKITE_BRANCH || // Buildkite
+    process.env.DRONE_SOURCE_BRANCH ||
     process.env.DRONE_BRANCH || // Drone CI
+    process.env.CHANGE_BRANCH ||
+    process.env.ghprbSourceBranch ||
     process.env.BRANCH_NAME || // Jenkins
     process.env.GIT_BRANCH || // Jenkins (alternative)
     process.env.BITBUCKET_BRANCH || // Bitbucket Pipelines
     process.env.WERCKER_GIT_BRANCH || // Wercker
+    process.env.APPVEYOR_PULL_REQUEST_HEAD_REPO_BRANCH ||
     process.env.APPVEYOR_REPO_BRANCH || // AppVeyor
+    process.env.SYSTEM_PULLREQUEST_SOURCEBRANCH?.replace(
+      /^refs\/heads\//,
+      ''
+    ) ||
     process.env.BUILD_SOURCEBRANCH?.replace(/^refs\/heads\//, '') || // Azure DevOps
     process.env.CODEBUILD_WEBHOOK_HEAD_REF?.replace(/^refs\/heads\//, '') || // AWS CodeBuild
+    process.env.SEMAPHORE_GIT_WORKING_BRANCH ||
     process.env.SEMAPHORE_GIT_BRANCH || // Semaphore
     null
   );
 }
 
 /**
- * Get the commit SHA from CI environment variables.
- *
- * IMPORTANT: For GitHub Actions pull_request events, GITHUB_SHA points to a
- * temporary merge commit, NOT the actual head commit of the PR. This function
- * reads the event payload from GITHUB_EVENT_PATH to extract the correct SHA.
- *
- * See: https://docs.github.com/en/actions/using-workflows/events-that-trigger-workflows#pull_request
- * "GITHUB_SHA for this event is the last merge commit of the pull request merge branch.
- * If you want to get the commit ID for the last commit to the head branch of the
- * pull request, use github.event.pull_request.head.sha instead."
- *
+ * Get the commit SHA reported by CI. Prefer the PR source SHA when the
+ * provider exposes it separately from the checked-out merge commit.
  * @returns {string|null} Commit SHA or null if not available
  */
 export function getCommit() {
-  // Vizzly override always takes priority
-  if (process.env.VIZZLY_COMMIT_SHA) {
-    return process.env.VIZZLY_COMMIT_SHA;
+  let env = process.env;
+  let override = env.VIZZLY_COMMIT_SHA || env.VIZZLY_PR_HEAD_SHA;
+  if (override) return override;
+
+  let provider = getCIProvider();
+  if (provider === 'github-actions') {
+    return getGitHubEvent().pull_request?.head?.sha || env.GITHUB_SHA || null;
   }
 
-  // GitHub Actions: extract the correct SHA based on event type
-  if (process.env.GITHUB_ACTIONS) {
-    let event = getGitHubEvent();
+  let commits = {
+    'gitlab-ci':
+      env.CI_EXTERNAL_PULL_REQUEST_SOURCE_BRANCH_SHA ||
+      env.CI_MERGE_REQUEST_SOURCE_BRANCH_SHA ||
+      env.CI_COMMIT_SHA,
+    circleci: env.CIRCLE_SHA1,
+    'travis-ci': env.TRAVIS_PULL_REQUEST_SHA || env.TRAVIS_COMMIT,
+    buildkite:
+      env.BUILDKITE_COMMIT_RESOLVED ||
+      (env.BUILDKITE_COMMIT !== 'HEAD' && env.BUILDKITE_COMMIT),
+    'drone-ci': env.DRONE_COMMIT_SHA,
+    jenkins: env.ghprbActualCommit || env.GIT_COMMIT,
+    'bitbucket-pipelines': env.BITBUCKET_COMMIT,
+    wercker: env.WERCKER_GIT_COMMIT,
+    appveyor: env.APPVEYOR_PULL_REQUEST_HEAD_COMMIT || env.APPVEYOR_REPO_COMMIT,
+    'azure-devops':
+      env.SYSTEM_PULLREQUEST_SOURCECOMMITID || env.BUILD_SOURCEVERSION,
+    'aws-codebuild': env.CODEBUILD_RESOLVED_SOURCE_VERSION,
+    semaphore: env.SEMAPHORE_GIT_PR_SHA || env.SEMAPHORE_GIT_SHA,
+    'heroku-ci': env.HEROKU_TEST_RUN_COMMIT_VERSION,
+  };
 
-    // For pull_request events, use the actual head commit SHA (not the merge commit)
-    // The event payload contains pull_request.head.sha which is what we want
-    if (event.pull_request?.head?.sha) {
-      return event.pull_request.head.sha;
-    }
-
-    // For push events or if event parsing failed, GITHUB_SHA is correct
-    return process.env.GITHUB_SHA || null;
-  }
-
-  // Other CI providers
-  return (
-    process.env.CI_COMMIT_SHA || // GitLab CI
-    process.env.CIRCLE_SHA1 || // CircleCI
-    process.env.TRAVIS_COMMIT || // Travis CI
-    process.env.BUILDKITE_COMMIT || // Buildkite
-    process.env.DRONE_COMMIT_SHA || // Drone CI
-    process.env.GIT_COMMIT || // Jenkins
-    process.env.BITBUCKET_COMMIT || // Bitbucket Pipelines
-    process.env.WERCKER_GIT_COMMIT || // Wercker
-    process.env.APPVEYOR_REPO_COMMIT || // AppVeyor
-    process.env.BUILD_SOURCEVERSION || // Azure DevOps
-    process.env.CODEBUILD_RESOLVED_SOURCE_VERSION || // AWS CodeBuild
-    process.env.SEMAPHORE_GIT_SHA || // Semaphore
-    process.env.HEROKU_TEST_RUN_COMMIT_VERSION || // Heroku CI
-    process.env.COMMIT_SHA || // Generic
-    process.env.HEAD_COMMIT || // Alternative generic
-    process.env.SHA || // Another generic option
-    null
-  );
+  let commit =
+    provider === 'unknown'
+      ? Object.values(commits).find(Boolean)
+      : commits[provider];
+  return commit || env.COMMIT_SHA || env.HEAD_COMMIT || env.SHA || null;
 }
 
 /**
@@ -203,19 +203,24 @@ export function getPullRequestNumber() {
     return parsePullRequestNumber(process.env.VIZZLY_PR_NUMBER);
   }
 
-  // GitHub Actions - extract from GITHUB_REF
-  if (
-    process.env.GITHUB_ACTIONS &&
-    process.env.GITHUB_EVENT_NAME === 'pull_request'
-  ) {
-    let prMatch = process.env.GITHUB_REF?.match(/refs\/pull\/(\d+)\/merge/);
-    if (prMatch?.[1]) return parsePullRequestNumber(prMatch[1]);
+  if (process.env.GITHUB_ACTIONS) {
+    let event = getGitHubEvent();
+    if (event.pull_request && event.number)
+      return parsePullRequestNumber(event.number);
+    if (process.env.GITHUB_EVENT_NAME === 'pull_request') {
+      let match = process.env.GITHUB_REF?.match(
+        /^refs\/pull\/(\d+)\/(?:merge|head)$/
+      );
+      if (match) return parsePullRequestNumber(match[1]);
+    }
   }
 
-  // GitLab CI
-  if (process.env.CI_MERGE_REQUEST_ID) {
-    return parsePullRequestNumber(process.env.CI_MERGE_REQUEST_ID);
-  }
+  // GitLab's instance-wide MR ID differs from the number shown in the project.
+  let gitLabPullRequest =
+    process.env.CI_EXTERNAL_PULL_REQUEST_IID ||
+    process.env.CI_MERGE_REQUEST_IID ||
+    process.env.CI_MERGE_REQUEST_ID;
+  if (gitLabPullRequest) return parsePullRequestNumber(gitLabPullRequest);
 
   // CircleCI - extract from PR URL
   if (process.env.CIRCLE_PULL_REQUEST) {
@@ -244,30 +249,34 @@ export function getPullRequestNumber() {
     return parsePullRequestNumber(process.env.DRONE_PULL_REQUEST);
   }
 
-  // Jenkins (GitHub Pull Request Builder plugin)
-  if (process.env.ghprbPullId) {
-    return parsePullRequestNumber(process.env.ghprbPullId);
-  }
+  let jenkinsPullRequest =
+    process.env.ghprbPullId ||
+    (process.env.JENKINS_URL && process.env.CHANGE_ID);
+  if (jenkinsPullRequest) return parsePullRequestNumber(jenkinsPullRequest);
 
-  // Azure DevOps
-  if (process.env.SYSTEM_PULLREQUEST_PULLREQUESTID) {
-    return parsePullRequestNumber(process.env.SYSTEM_PULLREQUEST_PULLREQUESTID);
-  }
+  let azurePullRequest =
+    process.env.SYSTEM_PULLREQUEST_PULLREQUESTNUMBER ||
+    process.env.SYSTEM_PULLREQUEST_PULLREQUESTID;
+  if (azurePullRequest) return parsePullRequestNumber(azurePullRequest);
 
   // AppVeyor
   if (process.env.APPVEYOR_PULL_REQUEST_NUMBER) {
     return parsePullRequestNumber(process.env.APPVEYOR_PULL_REQUEST_NUMBER);
   }
 
-  return null;
+  let codeBuildPullRequest =
+    process.env.CODEBUILD_WEBHOOK_TRIGGER?.match(/^pr\/(\d+)$/);
+  return parsePullRequestNumber(
+    process.env.BITBUCKET_PR_ID ||
+      process.env.SEMAPHORE_GIT_PR_NUMBER ||
+      codeBuildPullRequest?.[1]
+  );
 }
 
 /**
  * Get the PR head SHA from CI environment variables.
  *
- * For GitHub Actions, this reads from the event payload to get the actual
- * head commit SHA, not the merge commit that GITHUB_SHA points to.
- *
+ * Uses the same provider metadata as the uploaded build commit.
  * @returns {string|null} PR head SHA or null if not available
  */
 export function getPullRequestHeadSha() {
@@ -276,28 +285,7 @@ export function getPullRequestHeadSha() {
     return process.env.VIZZLY_PR_HEAD_SHA;
   }
 
-  // GitHub Actions: extract from event payload for PRs
-  if (process.env.GITHUB_ACTIONS) {
-    let event = getGitHubEvent();
-    if (event.pull_request?.head?.sha) {
-      return event.pull_request.head.sha;
-    }
-    return process.env.GITHUB_SHA || null;
-  }
-
-  // Other CI providers
-  return (
-    process.env.CI_COMMIT_SHA || // GitLab CI
-    process.env.CIRCLE_SHA1 || // CircleCI
-    process.env.TRAVIS_COMMIT || // Travis CI
-    process.env.BUILDKITE_COMMIT || // Buildkite
-    process.env.DRONE_COMMIT_SHA || // Drone CI
-    process.env.ghprbActualCommit || // Jenkins
-    process.env.GIT_COMMIT || // Jenkins fallback
-    process.env.BUILD_SOURCEVERSION || // Azure DevOps
-    process.env.APPVEYOR_REPO_COMMIT || // AppVeyor
-    null
-  );
+  return getCommit();
 }
 
 /**

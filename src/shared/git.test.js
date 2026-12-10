@@ -259,6 +259,19 @@ describe('utils/git', () => {
       assert.strictEqual(await detectCommit(), 'github-sha');
     });
 
+    it('resolves a symbolic Buildkite commit from the checked-out repository', async () => {
+      process.env.BUILDKITE = 'true';
+      process.env.BUILDKITE_COMMIT = 'HEAD';
+      await withGitRepo(async directory => {
+        assert.strictEqual(
+          await detectCommit(null, directory),
+          await gitOutput(directory, ['rev-parse', 'HEAD'])
+        );
+      });
+      process.env.BUILDKITE_COMMIT_RESOLVED = 'resolved-buildkite-sha';
+      assert.strictEqual(await detectCommit(), 'resolved-buildkite-sha');
+    });
+
     it('uses the actual repository commit outside CI', async () => {
       await withGitRepo(async directory => {
         assert.strictEqual(

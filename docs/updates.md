@@ -14,18 +14,20 @@ announced once.
 
 When Vizzly can identify your npm or pnpm install, it shows the upgrade command
 before asking. For other installs, update with your usual package manager.
-Accepting a CLI upgrade also refreshes the Vizzly skill if you have it installed.
+Accepting a CLI upgrade also refreshes installed copies of the Vizzly skill at
+user level and in the current project, except copies from a newer stable release.
 
 ## Refresh the agent skill
 
 Use the command that matches your setup:
 
 ```bash
-pnpm exec vizzly init --agent-guidance # Skill and Vizzly's AGENTS.md note
-pnpm exec vizzly init --agent-skill    # Skill only
+pnpm exec vizzly init --agent-skill          # User-level skill
+pnpm exec vizzly init --agent-skill project  # Project skill
+pnpm exec vizzly init --agent-guidance       # Project skill and AGENTS.md note
 ```
 
-These work even if Vizzly is already configured. Refreshing replaces edits
+The user-level skill can be refreshed from any directory. Refreshing replaces edits
 to the bundled skill files and, with `--agent-guidance`, Vizzly's note in
 `AGENTS.md`. Your config, other instructions, and extra skill files stay as
 they are. The skill reminder clears after a refresh.

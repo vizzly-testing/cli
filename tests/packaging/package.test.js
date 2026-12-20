@@ -25,6 +25,7 @@ test('the published package supports imports, setup, capture and static reportin
     ...process.env,
     DOTENV_CONFIG_PATH: '/dev/null',
     VIZZLY_HOME: join(directory, 'home'),
+    VIZZLY_AGENT_SKILLS_DIR: join(directory, 'agent-skills'),
     VIZZLY_LOG_LEVEL: 'error',
     VIZZLY_NO_UPDATE_NOTIFIER: '1',
   };
@@ -114,6 +115,18 @@ test('the published package supports imports, setup, capture and static reportin
     new RegExp(manifest.version.replaceAll('.', '\\.'))
   );
   cli(['init', '--quick', '--agent-skill']);
+  let skillDirectory = join(directory, 'agent-skills', 'vizzly');
+  let skill = readFileSync(join(skillDirectory, 'SKILL.md'), 'utf8');
+  let references = Array.from(skill.matchAll(/\]\((references\/[^)]+)\)/g));
+  assert(references.length > 0, 'The skill should link to bundled references');
+  for (let [, reference] of references) {
+    assert(
+      existsSync(join(skillDirectory, reference)),
+      `Missing skill file ${reference}`
+    );
+  }
+  assert(!existsSync(join(workspace, '.agents')));
+  cli(['init', '--agent-skill', 'project']);
   assert(existsSync(join(workspace, '.agents/skills/vizzly/SKILL.md')));
 
   let portServer = createServer();

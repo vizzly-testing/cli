@@ -23,7 +23,8 @@ import {
 
 let repository = fileURLToPath(new URL('../../..', import.meta.url));
 let cli = path.join(repository, 'bin', 'vizzly.js');
-let noAgents = ['Add the Vizzly skill', 'n\n'];
+let agentPrompt = 'Install the Vizzly skill';
+let noAgents = [agentPrompt, 'skip\n'];
 let noCloud = ['Connect this repository', 'n\n'];
 let apply = ['Apply this setup?', 'y\n'];
 
@@ -72,6 +73,15 @@ ptyTest(
       entry
     );
     assert.equal(initial.code, 0, initial.output);
+    let globalSkill = await wizard(
+      t,
+      cwd,
+      [],
+      {},
+      ['init', '--agent-skill', '--json'],
+      entry
+    );
+    assert.equal(globalSkill.code, 0, globalSkill.output);
     let config = await readFile(path.join(cwd, 'vizzly.config.js'), 'utf8');
     await updateCache(cwd, { latestVersion: '999.0.0' });
     let bin = path.join(cwd, 'bin');
@@ -88,11 +98,14 @@ await writeFile(${JSON.stringify(path.join(cwd, 'installer-call.json'))}, JSON.s
 if (process.env.UPDATE_INSTALL_FAILURE === '1') process.exit(1);
 let manifest = path.join(root, 'package.json');
 let pkg = JSON.parse(await readFile(manifest, 'utf8'));
-pkg.version = '999.0.0';
+pkg.version = process.argv.at(-1).split('@').at(-1);
 await writeFile(manifest, JSON.stringify(pkg));
 await appendFile(path.join(root, 'skills', 'vizzly', 'SKILL.md'), '\\nNew bundled guidance.\\n');
 let entry = path.join(root, 'dist', 'adapters', 'cli', 'cli.js');
-await writeFile(entry, (await readFile(entry, 'utf8')).replace('\\n', '\\n' + ${JSON.stringify(recordRun)}));
+let source = await readFile(entry, 'utf8');
+if (!source.includes('recordUpdateRun')) {
+  await writeFile(entry, source.replace('\\n', '\\n' + ${JSON.stringify(recordRun)}));
+}
 `
     );
     await chmod(installer, 0o755);
@@ -144,6 +157,13 @@ await writeFile(entry, (await readFile(entry, 'utf8')).replace('\\n', '\\n' + ${
       ),
       /New bundled guidance/
     );
+    assert.match(
+      await readFile(
+        path.join(cwd, 'agent-skills', 'vizzly', 'SKILL.md'),
+        'utf8'
+      ),
+      /New bundled guidance/
+    );
     assert.equal(
       JSON.parse(
         await readFile(path.join(cwd, '.vizzly', 'agent-guidance.json'), 'utf8')
@@ -168,6 +188,31 @@ await writeFile(entry, (await readFile(entry, 'utf8')).replace('\\n', '\\n' + ${
     assert.doesNotMatch(
       again.output,
       /is available|Apply available Vizzly updates/
+    );
+
+    let sharedSkill = path.join(cwd, 'agent-skills', 'vizzly', 'SKILL.md');
+    let sharedState = path.join(cwd, 'user-state', 'agent-guidance.json');
+    await writeFile(sharedSkill, 'Skill from a newer CLI');
+    let newerInstall = JSON.stringify({ cliVersion: '999.1.0' });
+    await writeFile(sharedState, newerInstall);
+    await updateCache(cwd, { latestVersion: '999.0.1' });
+    let olderUpdate = await wizard(
+      t,
+      cwd,
+      [['Apply available Vizzly updates now?', 'y\n']],
+      { PATH: `${bin}${path.delimiter}${process.env.PATH}` },
+      ['config'],
+      entry
+    );
+    assert.equal(olderUpdate.code, 0, olderUpdate.output);
+    assert.match(olderUpdate.output, /Vizzly update applied/);
+    assert.equal(await readFile(sharedSkill, 'utf8'), 'Skill from a newer CLI');
+    assert.equal(await readFile(sharedState, 'utf8'), newerInstall);
+    assert.equal(
+      JSON.parse(
+        await readFile(path.join(cwd, '.vizzly', 'agent-guidance.json'), 'utf8')
+      ).cliVersion,
+      '999.0.1'
     );
   }
 );
@@ -215,7 +260,12 @@ ptyTest(
   async t => {
     for (let answer of ['\x04', '\x03']) {
       let cwd = await fixture(t);
-      await wizard(t, cwd, [], {}, ['init', '--agent-skill', '--json']);
+      await wizard(t, cwd, [], {}, [
+        'init',
+        '--agent-skill',
+        'project',
+        '--json',
+      ]);
       await updateCache(cwd);
       let skill = path.join(cwd, '.agents', 'skills', 'vizzly', 'SKILL.md');
       await writeFile(skill, 'Old skill');
@@ -435,12 +485,21 @@ ptyTest(
   'update notices are on by default, use the correct refresh command, and do not repeat',
   { timeout: 30000 },
   async t => {
-    for (let flag of ['--agent-skill', '--agent-guidance']) {
+    for (let args of [
+      ['--agent-skill'],
+      ['--agent-skill', 'project'],
+      ['--agent-guidance'],
+    ]) {
       let cwd = await fixture(t);
-      let installed = await wizard(t, cwd, [], {}, ['init', flag, '--json']);
+      let installed = await wizard(t, cwd, [], {}, ['init', ...args, '--json']);
       assert.equal(installed.code, 0, installed.output);
       await updateCache(cwd, { latestVersion: '999.0.0' });
-      let filename = path.join(cwd, '.vizzly', 'agent-guidance.json');
+      let global = args.length === 1 && args[0] === '--agent-skill';
+      let filename = path.join(
+        cwd,
+        global ? 'user-state' : '.vizzly',
+        'agent-guidance.json'
+      );
       await writeFile(
         filename,
         JSON.stringify({ version: 'old', cliVersion: '0.1.0' })
@@ -454,18 +513,60 @@ ptyTest(
       );
       assert.equal(first.code, 0, first.output);
       assert.match(first.output, /Vizzly 999\.0\.0 is available/);
-      assert.ok(first.output.includes(`vizzly init ${flag}`), first.output);
+      assert.ok(
+        first.output.includes(`vizzly init ${args.join(' ')}`),
+        first.output
+      );
       assert.match(first.output, /Server/);
       let again = await wizard(t, cwd, [], {}, ['config']);
       assert.equal(again.code, 0, again.output);
       assert.doesNotMatch(again.output, /is available|guidance has an update/);
-      let refresh = await wizard(t, cwd, [], {}, ['init', flag, '--json']);
+      let refresh = await wizard(t, cwd, [], {}, ['init', ...args, '--json']);
       assert.equal(refresh.code, 0, refresh.output);
       let afterRefresh = await wizard(t, cwd, [], {}, ['config']);
       assert.doesNotMatch(afterRefresh.output, /guidance has an update/);
       let metadata = JSON.parse(await readFile(filename, 'utf8'));
       assert.equal(metadata.notifiedVersion, undefined);
     }
+  }
+);
+
+ptyTest(
+  'refreshing the global skill from another project leaves that project untouched',
+  { timeout: 30000 },
+  async t => {
+    let cwd = await fixture(t);
+    let anotherProject = await fixture(t);
+    let environment = {
+      VIZZLY_HOME: path.join(cwd, 'user-state'),
+      VIZZLY_AGENT_SKILLS_DIR: path.join(cwd, 'agent-skills'),
+    };
+    let installed = await wizard(t, cwd, [], environment, [
+      'init',
+      '--agent-skill',
+      '--json',
+    ]);
+    assert.equal(installed.code, 0, installed.output);
+    let skill = path.join(
+      environment.VIZZLY_AGENT_SKILLS_DIR,
+      'vizzly',
+      'SKILL.md'
+    );
+    let original = await readFile(skill, 'utf8');
+    await writeFile(skill, 'Old skill');
+    await rm(path.join(environment.VIZZLY_HOME, 'agent-guidance.json'));
+    await updateCache(cwd);
+    let result = await wizard(
+      t,
+      anotherProject,
+      [['Apply available Vizzly updates now?', 'y\n']],
+      environment,
+      ['config']
+    );
+    assert.equal(result.code, 0, result.output);
+    assert.match(result.output, /Vizzly update applied/);
+    assert.equal(await readFile(skill, 'utf8'), original);
+    assert.deepEqual(await readdir(anotherProject), []);
   }
 );
 
@@ -517,7 +618,12 @@ ptyTest(
   { timeout: 30000 },
   async t => {
     let cwd = await fixture(t);
-    await wizard(t, cwd, [], {}, ['init', '--agent-skill', '--json']);
+    await wizard(t, cwd, [], {}, [
+      'init',
+      '--agent-skill',
+      'project',
+      '--json',
+    ]);
     await updateCache(cwd);
     let metadata = path.join(cwd, '.vizzly', 'agent-guidance.json');
     await rm(metadata);
@@ -534,7 +640,7 @@ ptyTest(
       {},
       ['config']
     );
-    assert.match(stale.output, /vizzly init --agent-skill/);
+    assert.match(stale.output, /vizzly init --agent-skill project/);
     assert.equal(stale.code, 0, stale.output);
   }
 );
@@ -561,8 +667,8 @@ ptyTest(
   async t => {
     let cwd = await fixture(t);
     let result = await wizard(t, cwd, [
-      ['Add the Vizzly skill', 'maybe\n'],
-      ['Enter yes or no.', 'n\n'],
+      [agentPrompt, 'maybe\n'],
+      ['Enter global, project, or skip.', 'skip\n'],
       noCloud,
       apply,
     ]);
@@ -578,9 +684,9 @@ ptyTest(
   { timeout: 30000 },
   async t => {
     for (let responses of [
-      [noAgents, noCloud, ['Apply this setup?', 'n\n']],
-      [['Add the Vizzly skill', '\x04']],
-      [['Add the Vizzly skill', '\x03']],
+      [[agentPrompt, '\n'], noCloud, ['Apply this setup?', 'n\n']],
+      [[agentPrompt, '\x04']],
+      [[agentPrompt, '\x03']],
     ]) {
       let cwd = await fixture(t);
       let result = await wizard(t, cwd, responses);
@@ -603,7 +709,7 @@ ptyTest(
     assert.match(result.output, /Existing config preserved/);
     assert.doesNotMatch(
       result.output,
-      /Add the Vizzly skill|Connect this repository/
+      /Install the Vizzly skill|Connect this repository/
     );
     assert.equal(
       await readFile(path.join(cwd, 'vizzly.config.js'), 'utf8'),
@@ -628,7 +734,7 @@ ptyTest(
     });
     await writeFile(path.join(cwd, 'package.json'), source);
     let result = await wizard(t, cwd, [
-      ['Add the Vizzly skill', 'y\n'],
+      [agentPrompt, 'project\n'],
       noCloud,
       apply,
     ]);
@@ -653,6 +759,23 @@ ptyTest(
       '.vizzly',
       'AGENTS.md',
       'package.json',
+      'vizzly.config.js',
+    ]);
+  }
+);
+
+ptyTest(
+  'guided setup defaults to a global skill and only adds project config',
+  { timeout: 30000 },
+  async t => {
+    let cwd = await fixture(t);
+    let result = await wizard(t, cwd, [[agentPrompt, '\n'], noCloud, apply]);
+    assert.equal(result.code, 0, result.output);
+    assert.match(result.output, /Vizzly global agent skill: installed/);
+    await access(path.join(cwd, 'agent-skills', 'vizzly', 'SKILL.md'));
+    assert.deepEqual((await readdir(cwd)).sort(), [
+      'agent-skills',
+      'user-state',
       'vizzly.config.js',
     ]);
   }

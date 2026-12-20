@@ -78,6 +78,7 @@ export function runTerminal(
       delete env[name];
   }
   env.VIZZLY_HOME = path.join(cwd, 'user-state');
+  env.VIZZLY_AGENT_SKILLS_DIR = path.join(cwd, 'agent-skills');
   env.VIZZLY_DISABLE_KEYCHAIN = 'true';
   Object.assign(env, environment);
   let child = pty.spawn(process.execPath, [entry, ...args, '--no-color'], {

@@ -1,8 +1,16 @@
-# CLI evidence
+# Cloud evidence
 
-Use the repository's CLI invocation and existing credentials. Cloud evidence
-comes from `vizzly api`; saved local comparisons come from `vizzly tdd screenshots`.
-The API command targets the configured cloud server, not the local TDD server.
+## Use the existing connection
+
+If the Vizzly MCP tools are available, use `inspect_build` for a supplied build
+ID, `list_builds` to find a build, and `inspect_comparison` or
+`view_comparison_image` for a capture. Follow the tools' current input schema
+and pagination. For operations the MCP tools don't expose, use CLI discovery.
+
+A connection configured in the host may be missing from the current session's
+tool list. In that case, try the repo's CLI with its existing credentials. The
+CLI's saved login and the host's MCP connection are separate. Check the tool
+list and CLI login independently before changing either.
 
 ## Query the cloud API
 
@@ -47,6 +55,12 @@ can have a null `comparison_id` while processing, or after a failure. Use the
 screenshot's own image request when there is no comparison; never put `null` or
 `undefined` into a comparison path.
 
+When auditing several builds, match the same screenshot name and capture variant
+across builds using the signature properties or browser and viewport. Comparison
+IDs belong to individual results. A screenshot flagged in both the candidate
+and a reference build may have changed in different ways. Check baseline identity
+and inspect the relevant images before attributing the change to the candidate.
+
 The API returns one page per request. Follow that operation's page fields:
 build lists use `meta`, screenshot lists use `page`, and region lists use cursors.
 Keep filters and page size unchanged when continuing. Inspect the captures that
@@ -54,7 +68,7 @@ matter to the task; the first record isn't necessarily the most useful.
 
 ## Inspect images and details
 
-Download images with `--output <new-file>`. Existing files aren't overwritten.
+For CLI API image requests, save each image with `--output <new-file>`.
 Open current, baseline, and diff together when available. A new capture may have
 no baseline; an identical capture may have no diff. Report which images you
 actually inspected, and call a result metadata-only if no image could be opened.
@@ -82,8 +96,10 @@ Schema discovery works without login. Ordinary API reads need credentials for
 the operation. `--auth user` selects the saved login; `--auth token` selects a
 project token. Explicit flag/env/config credentials win in `auto` mode. Don't
 combine `--auth user` with `--token`, change the upload binding to browse another
-project, or print tokens. Report missing authentication; start a login only when
-setup is in scope. `vizzly whoami --json` reports granted scopes.
+project, or print tokens. `vizzly whoami --json` reports granted scopes for the
+saved login. If a sandboxed CLI check cannot read a saved login, retry the
+read-only check with access to the host credential store when available. Report
+the access failure if it persists. Start a login only when setup is in scope.
 
 For an authorized review decision or comment, discover its schema:
 
@@ -116,65 +132,5 @@ may have a different height. Use image dimensions rather than viewport size.
 Replies inherit their thread's layer and location. Check the schema for region,
 point, and reply fields instead of copying fields from a CLI shortcut.
 
-## Generate fresh local evidence
-
-For one run, let Vizzly start and stop the local server:
-
-```bash
-vizzly tdd run "<existing visual test command>" --no-open --json
-```
-
-For repeated runs, start one background server and run the existing tests:
-
-```bash
-vizzly tdd start --json
-vizzly tdd status --json
-<existing visual test command>
-vizzly tdd stop --json
-```
-
-Use the reported port when one was auto-selected. Only stop a server started
-for this task. Keep the test command's output and exit status: setup, capture,
-comparison, or report errors can fail a visual run even when the tests pass.
-
-## Review a saved local TDD run
-
-Read `.vizzly/` from the project directory after the run. No server or cloud
-credentials are needed:
-
-```bash
-vizzly tdd screenshots list --page 1 --page-size 20 --json
-vizzly tdd screenshots list --status failed --json
-vizzly tdd screenshots list --status new --json
-vizzly tdd screenshots show <comparison-id> --image all --json
-vizzly tdd screenshots latest "<screenshot-name>" --json
-```
-
-`list` returns comparison IDs, status, browser, viewport, current image paths,
-and pagination. Follow `hasNext` with the next `page`, retaining `pageSize` and
-the status filter. A screenshot name may identify several variants; use the
-comparison ID to select one. Local status `failed` means a visual difference,
-while `error` means comparison processing failed.
-
-`show` returns comparison facts, local image paths, and saved analysis details.
-The default image is current; `--image all` adds baseline and diff. Check each
-image's `exists` flag and open the files with an image viewer. A null image is
-unavailable, not an invitation to guess its path. `latest` selects the newest
-capture, optionally by exact name; without `--json` it prints only its path.
-
-These commands describe the latest saved report, not cloud history or a project
-review queue. They don't identify the Git commit that produced the captures.
-Generate fresh evidence if the report may predate your change.
-
-Only when accepting a local baseline is part of the task:
-
-```bash
-vizzly tdd screenshots accept <comparison-id> --json
-```
-
-This copies one current image into its baseline and updates the saved report.
-It doesn't approve a cloud build. Don't accept a change to hide an unexplained
-diff. `vizzly baselines --json` lists the local baseline files and metadata.
-
 For cloud capture, use the repository's existing `vizzly run` workflow and then
-discover its results with `vizzly api schema`. See the [CI guide](ci.md#cloud-ci).
+discover its results with `vizzly api schema`.

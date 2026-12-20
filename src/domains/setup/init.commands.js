@@ -8,16 +8,24 @@ import { planAgentSetup } from './agent-setup.js';
 
 async function guidedPlan(cwd, config, prompts) {
   output.hint(`Project: ${cwd}`);
-  let guidance = await prompts.confirm(
-    'Add the Vizzly skill and AGENTS.md instructions?'
-  );
+  let scope = await promptAgentScope(prompts);
   let connectCloud = await prompts.confirm(
     'Connect this repository to a Vizzly Cloud project?'
   );
-  let agents = await planAgentSetup(cwd, { skill: guidance, guidance });
+  let agents = await planAgentSetup(cwd, {
+    scope,
+    guidance: scope === 'project',
+  });
   let changes = [planConfig(config), ...agents.changes];
   output.labelValue('Proposed changes', '');
-  output.list(changes.map(change => path.relative(cwd, change.path)));
+  output.list(
+    changes.map(change => {
+      let relative = path.relative(cwd, change.path);
+      return relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)
+        ? change.path
+        : relative;
+    })
+  );
   if (connectCloud) {
     output.hint(
       'After local setup, sign in and choose an accessible cloud project.'
@@ -34,12 +42,22 @@ async function guidedPlan(cwd, config, prompts) {
   return { ...agents, changes, connectCloud };
 }
 
+async function promptAgentScope(prompts) {
+  while (true) {
+    let answer = await prompts.ask(
+      'Install the Vizzly skill (global, project, or skip)?',
+      'global'
+    );
+    if (answer === 'skip') return;
+    if (['global', 'project'].includes(answer)) return answer;
+    output.hint('Enter global, project, or skip.');
+  }
+}
+
 function agentOptions(options) {
-  let guidance = Boolean(options.agentGuidance);
-  return {
-    guidance,
-    skill: guidance || (!options.skipAgentSkill && Boolean(options.agentSkill)),
-  };
+  if (options.agentGuidance) return { scope: 'project', guidance: true };
+  if (options.skipAgentSkill || !options.agentSkill) return {};
+  return { scope: options.agentSkill === 'project' ? 'project' : 'global' };
 }
 
 function showResult(result, json) {
@@ -47,16 +65,23 @@ function showResult(result, json) {
     output.data(result);
     return;
   }
-  output.complete(
-    result.status === 'created' ? 'Config created' : 'Existing config preserved'
-  );
-  output.hint(result.configPath);
+  if (result.configPath) {
+    output.complete(
+      result.status === 'created'
+        ? 'Config created'
+        : 'Existing config preserved'
+    );
+    output.hint(result.configPath);
+  }
   if (result.agentSkill)
-    output.hint(`Vizzly agent skill: ${result.agentSkill.status}`);
+    output.hint(
+      `Vizzly ${result.agentSkill.scope} agent skill: ${result.agentSkill.status} (${result.agentSkill.targetPath})`
+    );
   if (result.agentGuidance)
     output.hint(`AGENTS.md guidance: ${result.agentGuidance.status}`);
   if (result.cloud.error)
     output.warn(`Cloud linking failed: ${result.cloud.error}`);
+  if (!result.configPath) return;
   if (result.status === 'skipped') {
     output.hint(
       'Edit this config to change your setup. Use --force to replace it.'
@@ -77,12 +102,21 @@ export async function init(options = {}, { connectProject } = {}) {
   let explicitAgentOption =
     options.agentSkill || options.agentGuidance || options.skipAgentSkill;
   let quick = Boolean(options.quick || options.json || explicitAgentOption);
-  let config = await discoverConfig({
-    cwd,
-    configPath: options.config,
-    allowInvalid: options.force,
-  });
-  let initialized = config.exists && !options.force;
+  let agents = agentOptions(options);
+  let skillOnly =
+    agents.scope &&
+    !agents.guidance &&
+    !options.quick &&
+    !options.force &&
+    !options.config;
+  let config = skillOnly
+    ? null
+    : await discoverConfig({
+        cwd,
+        configPath: options.config,
+        allowInvalid: options.force,
+      });
+  let initialized = config?.exists && !options.force;
   if (
     !initialized &&
     !quick &&
@@ -99,15 +133,10 @@ export async function init(options = {}, { connectProject } = {}) {
   let plan;
   let prompts;
   try {
-    if (initialized) {
-      plan = await planAgentSetup(cwd, agentOptions(options));
-    } else if (quick) {
-      let configChange = planConfig(config);
-      let agents = await planAgentSetup(cwd, agentOptions(options));
-      plan = {
-        ...agents,
-        changes: [configChange, ...agents.changes],
-      };
+    if (quick || initialized) {
+      let configChange = config && !initialized ? planConfig(config) : null;
+      plan = await planAgentSetup(cwd, agents);
+      if (configChange) plan.changes.unshift(configChange);
     } else {
       output.header('init');
       prompts = createPrompts();
@@ -124,9 +153,10 @@ export async function init(options = {}, { connectProject } = {}) {
 
   let changes = await applyChanges(plan.changes);
   let result = {
-    status: initialized ? 'skipped' : 'created',
+    status: skillOnly || initialized ? 'skipped' : 'created',
+    ...(skillOnly ? { reason: 'agent_skill_only' } : {}),
     ...(initialized ? { reason: 'config_exists' } : {}),
-    configPath: config.configPath,
+    configPath: config?.configPath ?? null,
     mode,
     plugins: [],
     changes,

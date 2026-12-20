@@ -220,16 +220,51 @@ or files it imports.
 
 ### Coding agents and scripts
 
-Install the Vizzly skill and a short `AGENTS.md` note:
+Install the Vizzly skill once for all projects on your account:
+
+```bash
+pnpm exec vizzly init --agent-skill
+```
+
+Vizzly ships one [open Agent Skill](https://agentskills.io/specification).
+The default install goes in `~/.agents/skills/vizzly`, which
+[Codex](https://learn.chatgpt.com/docs/build-skills#where-codex-loads-local-skills),
+[Antigravity](https://antigravity.google/docs/skills/),
+[Pi](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/skills.md),
+and [OpenCode](https://opencode.ai/docs/skills/) discover across projects.
+Run the same command to refresh it from any project.
+
+[Claude Code](https://code.claude.com/docs/en/skills#choose-where-skills-load)
+discovers user skills in `~/.claude/skills`. It can use a symlink to the shared
+`vizzly` directory there, or you can install the skill directly for Claude Code
+with the [GitHub CLI skill installer](https://cli.github.com/manual/gh_skill_install):
+
+```bash
+gh skill install vizzly-testing/cli vizzly --agent claude-code --scope user
+```
+
+For another harness, choose its `--agent` value in `gh skill install`, or set
+`VIZZLY_AGENT_SKILLS_DIR` to its user-level skills directory when running
+`vizzly init --agent-skill`. Keep the entire `vizzly` directory together so
+the references can load beside `SKILL.md`. For remote agents, make the skill
+and the Vizzly CLI available in the environment that runs the agent.
+
+To share a skill through version control, run this in your project:
+
+```bash
+pnpm exec vizzly init --agent-skill project
+```
+
+Use `--agent-guidance` to install the project copy and add a short `AGENTS.md`
+note:
 
 ```bash
 pnpm exec vizzly init --agent-guidance
 ```
 
-This adds `.agents/skills/vizzly` and a note in `AGENTS.md`, keeping your
-other instructions. Use `--agent-skill` for just the skill. Run either command
-again to refresh it without changing your config.
-`--skip-agent-skill` skips agent setup unless you also request `--agent-guidance`.
+The interactive wizard defaults to the user-level skill and also offers project
+setup or skip. Use `--quick` for config-only setup, or combine it with
+`--agent-skill` to create config and install the skill in one command.
 
 Use `tdd screenshots` to read local results. For cloud results, check the API
 schema to find the available requests:

@@ -246,16 +246,19 @@ describe('commands/run CLI', () => {
     `
     );
     await withApiServer(async ({ apiUrl, requests }) => {
-      let result = await runCLI(['--json', 'run', 'node capture.js'], {
-        cwd,
-        env: {
-          VIZZLY_API_URL: apiUrl,
-          VIZZLY_TOKEN: 'vzt_test_token',
-          VIZZLY_PORT: String(await getFreePort()),
-          VIZZLY_PR_NUMBER: '42',
-          VIZZLY_PARALLEL_ID: 'parallel-pr-42',
-        },
-      });
+      let port = await getFreePort();
+      let result = await runCLI(
+        ['--json', 'run', 'node capture.js', '--port', String(port)],
+        {
+          cwd,
+          env: {
+            VIZZLY_API_URL: apiUrl,
+            VIZZLY_TOKEN: 'vzt_test_token',
+            VIZZLY_PR_NUMBER: '42',
+            VIZZLY_PARALLEL_ID: 'parallel-pr-42',
+          },
+        }
+      );
       assert.equal(result.code, 0, result.stderr);
       let build = requests.find(
         request =>

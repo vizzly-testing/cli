@@ -5,8 +5,7 @@ can cause diffs. Check the images before deciding that's what happened.
 
 ## Check before changing settings
 
-1. Open the current, baseline, and diff images from
-   [a local TDD run](local-tdd.md) or [a cloud build](cli-context.md).
+1. Open the current, baseline, and diff images for the affected capture.
 2. Note where the change appears, how often it happens, the capture details,
    and whether it appears in other runs or variants.
 3. Use fixed test data when it can remove changes unrelated to the test.

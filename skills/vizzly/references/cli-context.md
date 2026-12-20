@@ -133,4 +133,4 @@ Replies inherit their thread's layer and location. Check the schema for region,
 point, and reply fields instead of copying fields from a CLI shortcut.
 
 For cloud capture, use the repository's existing `vizzly run` workflow and then
-discover its results with `vizzly api schema`. See the [CI guide](ci.md#cloud-ci).
+discover its results with `vizzly api schema`.

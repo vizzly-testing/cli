@@ -28,6 +28,8 @@ Use the repository's installed CLI and package-manager invocation. Check that
 CLI's `--help` if a command is missing. Keep working with local TDD when cloud
 access is unavailable and the task calls for local verification.
 
+Resolve linked references from the directory containing this `SKILL.md`.
+
 ## Guardrails
 
 - Open the current, baseline, and diff images when available. Report the

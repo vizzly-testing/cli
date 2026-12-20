@@ -226,9 +226,28 @@ Install the Vizzly skill once for all projects on your account:
 pnpm exec vizzly init --agent-skill
 ```
 
-The skill goes in `~/.agents/skills/vizzly`. You can run the same command from
-any project to refresh it. `VIZZLY_AGENT_SKILLS_DIR` can point to a different
-user-level skills directory when your agent uses one.
+Vizzly ships one [open Agent Skill](https://agentskills.io/specification).
+The default install goes in `~/.agents/skills/vizzly`, which
+[Codex](https://learn.chatgpt.com/docs/build-skills#where-codex-loads-local-skills),
+[Antigravity](https://antigravity.google/docs/skills/),
+[Pi](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/skills.md),
+and [OpenCode](https://opencode.ai/docs/skills/) discover across projects.
+Run the same command to refresh it from any project.
+
+[Claude Code](https://code.claude.com/docs/en/skills#choose-where-skills-load)
+discovers user skills in `~/.claude/skills`. It can use a symlink to the shared
+`vizzly` directory there, or you can install the skill directly for Claude Code
+with the [GitHub CLI skill installer](https://cli.github.com/manual/gh_skill_install):
+
+```bash
+gh skill install vizzly-testing/cli vizzly --agent claude-code --scope user
+```
+
+For another harness, choose its `--agent` value in `gh skill install`, or set
+`VIZZLY_AGENT_SKILLS_DIR` to its user-level skills directory when running
+`vizzly init --agent-skill`. Keep the entire `vizzly` directory together so
+the references can load beside `SKILL.md`. For remote agents, make the skill
+and the Vizzly CLI available in the environment that runs the agent.
 
 To share a skill through version control, run this in your project:
 

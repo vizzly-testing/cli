@@ -115,10 +115,16 @@ test('the published package supports imports, setup, capture and static reportin
     new RegExp(manifest.version.replaceAll('.', '\\.'))
   );
   cli(['init', '--quick', '--agent-skill']);
-  assert(existsSync(join(directory, 'agent-skills/vizzly/SKILL.md')));
-  assert(
-    existsSync(join(directory, 'agent-skills/vizzly/references/local-tdd.md'))
-  );
+  let skillDirectory = join(directory, 'agent-skills', 'vizzly');
+  let skill = readFileSync(join(skillDirectory, 'SKILL.md'), 'utf8');
+  let references = Array.from(skill.matchAll(/\]\((references\/[^)]+)\)/g));
+  assert(references.length > 0, 'The skill should link to bundled references');
+  for (let [, reference] of references) {
+    assert(
+      existsSync(join(skillDirectory, reference)),
+      `Missing skill file ${reference}`
+    );
+  }
   assert(!existsSync(join(workspace, '.agents')));
   cli(['init', '--agent-skill', 'project']);
   assert(existsSync(join(workspace, '.agents/skills/vizzly/SKILL.md')));

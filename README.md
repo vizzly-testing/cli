@@ -220,16 +220,32 @@ or files it imports.
 
 ### Coding agents and scripts
 
-Install the Vizzly skill and a short `AGENTS.md` note:
+Install the Vizzly skill once for all projects on your account:
+
+```bash
+pnpm exec vizzly init --agent-skill
+```
+
+The skill goes in `~/.agents/skills/vizzly`. You can run the same command from
+any project to refresh it. `VIZZLY_AGENT_SKILLS_DIR` can point to a different
+user-level skills directory when your agent uses one.
+
+To share a skill through version control, run this in your project:
+
+```bash
+pnpm exec vizzly init --agent-skill project
+```
+
+Use `--agent-guidance` to install the project copy and add a short `AGENTS.md`
+note:
 
 ```bash
 pnpm exec vizzly init --agent-guidance
 ```
 
-This adds `.agents/skills/vizzly` and a note in `AGENTS.md`, keeping your
-other instructions. Use `--agent-skill` for just the skill. Run either command
-again to refresh it without changing your config.
-`--skip-agent-skill` skips agent setup unless you also request `--agent-guidance`.
+The interactive wizard defaults to the user-level skill and also offers project
+setup or skip. Use `--quick` for config-only setup, or combine it with
+`--agent-skill` to create config and install the skill in one command.
 
 Use `tdd screenshots` to read local results. For cloud results, check the API
 schema to find the available requests:

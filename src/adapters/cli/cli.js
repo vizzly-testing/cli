@@ -665,10 +665,15 @@ program
   .description('Initialize Vizzly in your project')
   .option('--quick', 'Create an editable config without the setup wizard')
   .option('--force', 'Overwrite existing configuration')
-  .option('--agent-skill', 'Install or refresh the Vizzly agent skill')
+  .addOption(
+    new Option(
+      '--agent-skill [scope]',
+      'Global skill (default) or project'
+    ).choices(['global', 'project'])
+  )
   .option(
     '--agent-guidance',
-    'Install or refresh the Vizzly skill and AGENTS.md guidance'
+    'Install or refresh the project skill and AGENTS.md guidance'
   )
   .option('--skip-agent-skill', 'Skip the Vizzly agent skill prompt')
   .action(async options => {

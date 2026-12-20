@@ -29,13 +29,14 @@ async function project(t) {
   return cwd;
 }
 
-async function run(cwd, args = [], json = true) {
+async function run(cwd, args = [], json = true, userDirectory = cwd) {
   let env = { ...process.env };
   for (let name of Object.keys(env)) {
     if (name.startsWith('VIZZLY_') || name === 'NODE_V8_COVERAGE')
       delete env[name];
   }
-  env.VIZZLY_HOME = path.join(cwd, 'user-state');
+  env.VIZZLY_HOME = path.join(userDirectory, 'user-state');
+  env.VIZZLY_AGENT_SKILLS_DIR = path.join(userDirectory, 'agent-skills');
   env.VIZZLY_DISABLE_KEYCHAIN = 'true';
   let result;
   try {
@@ -289,20 +290,46 @@ test('explicit agent setup preserves existing config and refreshes managed guida
   await missing(path.join(cwd, 'user-state'));
 });
 
-test('skill-only remains skill-only and explicit skip suppresses it', async t => {
-  for (let args of [
-    ['--agent-skill'],
-    ['--agent-skill', '--skip-agent-skill'],
-  ]) {
-    let cwd = await project(t);
-    let result = await run(cwd, args);
-    assert.equal(result.code, 0, result.stderr);
-    if (args.includes('--skip-agent-skill'))
-      await missing(path.join(cwd, '.agents'));
-    else
-      await access(path.join(cwd, '.agents', 'skills', 'vizzly', 'SKILL.md'));
-    await missing(path.join(cwd, 'AGENTS.md'));
-  }
+test('global skill is installed once and can be refreshed from another project', async t => {
+  let userDirectory = await project(t);
+  let firstProject = await project(t);
+  let anotherProject = await project(t);
+  let first = await run(firstProject, ['--agent-skill'], true, userDirectory);
+  assert.equal(first.code, 0, first.stderr);
+  assert.equal(first.data.agentSkill.scope, 'global');
+  let target = path.join(userDirectory, 'agent-skills', 'vizzly');
+  assert.equal(first.data.agentSkill.targetPath, target);
+  assert.equal(first.data.configPath, null);
+  let source = await readFile(path.join(target, 'SKILL.md'), 'utf8');
+  await writeFile(path.join(target, 'SKILL.md'), 'Old skill');
+  await writeFile(path.join(anotherProject, '.vizzlyrc.json'), '{invalid');
+  let refreshed = await run(
+    anotherProject,
+    ['--agent-skill', 'global'],
+    true,
+    userDirectory
+  );
+  assert.equal(refreshed.code, 0, refreshed.stderr);
+  assert.equal(refreshed.data.agentSkill.status, 'updated');
+  assert.equal(await readFile(path.join(target, 'SKILL.md'), 'utf8'), source);
+  assert.deepEqual(await readdir(firstProject), []);
+  assert.deepEqual(await readdir(anotherProject), ['.vizzlyrc.json']);
+});
+
+test('project skill is opt-in and explicit skip suppresses setup', async t => {
+  let cwd = await project(t);
+  let result = await run(cwd, ['--agent-skill', 'project']);
+  assert.equal(result.code, 0, result.stderr);
+  assert.equal(result.data.agentSkill.scope, 'project');
+  await access(path.join(cwd, '.agents', 'skills', 'vizzly', 'SKILL.md'));
+  await missing(path.join(cwd, 'vizzly.config.js'));
+  await missing(path.join(cwd, 'AGENTS.md'));
+  await missing(path.join(cwd, 'agent-skills'));
+
+  let skipped = await project(t);
+  result = await run(skipped, ['--agent-skill', '--skip-agent-skill']);
+  assert.equal(result.code, 0, result.stderr);
+  assert.deepEqual(await readdir(skipped), ['vizzly.config.js']);
 });
 
 test('malformed guidance and invalid JSON fail before config or skill writes', async t => {

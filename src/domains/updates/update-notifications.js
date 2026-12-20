@@ -13,9 +13,8 @@ import {
 } from '../../shared/package-info.js';
 import { createPrompts } from '../../shared/terminal-prompts.js';
 import {
-  agentGuidanceFlag,
-  agentGuidancePath,
   bundledAgentSkill,
+  installedAgentSetups,
   planAgentSetup,
 } from '../setup/agent-setup.js';
 import { findCliUpdatePlan, runUpdateProcess } from './cli-update.js';
@@ -72,52 +71,46 @@ export async function checkForUpdate() {
   }
 }
 
-async function offerUpdate(cwd, { cliVersion, guidanceFlag }) {
+async function offerUpdate(
+  cwd,
+  { cliVersion, upgradeSkills, guidanceUpdates }
+) {
   if (!process.stdin.isTTY) return;
   let cliPlan = cliVersion ? await findCliUpdatePlan(cwd, cliVersion) : null;
-  if (!cliPlan && !guidanceFlag) return;
+  let refreshes = cliPlan ? upgradeSkills : guidanceUpdates;
+  if (!cliPlan && !refreshes.length) return;
   let updatedCli;
   try {
-    let guidancePlan;
-    if (!cliPlan && guidanceFlag) {
-      guidancePlan = await planAgentSetup(cwd, {
-        skill: true,
-        guidance: guidanceFlag === '--agent-guidance',
-      });
-      await preflightChanges(guidancePlan.changes);
-    }
+    let changes = [];
     if (cliPlan) {
       output.printErr(
         `  Apply: ${cliPlan.command} ${cliPlan.args.join(' ')} (in ${cliPlan.cwd})`
       );
-      // A CLI upgrade can bring new guidance even if the current bundle matches.
-      if (
-        !guidanceFlag &&
-        (await readOptionalFile(
-          path.join(cwd, '.agents', 'skills', 'vizzly', 'SKILL.md')
-        ))
-      ) {
-        guidanceFlag = await agentGuidanceFlag(cwd);
+    } else {
+      for (let install of refreshes) {
+        let plan = await planAgentSetup(cwd, install);
+        changes.push(...plan.changes);
       }
+      await preflightChanges(changes);
     }
-    if (guidanceFlag) {
+    for (let { args, scope, guidance } of refreshes) {
       output.printErr(
-        `  Refresh: vizzly init ${guidanceFlag} (replaces bundled skill files${guidanceFlag === '--agent-guidance' ? ' and the Vizzly AGENTS.md note' : ''})`
+        `  Refresh: vizzly init ${args.join(' ')} (replaces ${scope} skill files${guidance ? ' and the Vizzly AGENTS.md note' : ''})`
       );
     }
     if (!(await confirmUpdate())) return;
     if (cliPlan) {
       await runUpdateProcess(cliPlan.command, cliPlan.args, cliPlan.cwd);
       updatedCli = cliPlan.cliPath;
-      if (guidanceFlag) {
+      for (let { args } of refreshes) {
         await runUpdateProcess(
           process.execPath,
-          [cliPlan.cliPath, 'init', guidanceFlag, '--no-update-notifier'],
+          [cliPlan.cliPath, 'init', ...args, '--no-update-notifier'],
           cwd
         );
       }
     } else {
-      await applyChanges(guidancePlan.changes);
+      await applyChanges(changes);
     }
     output.printErr('  Vizzly update applied.');
   } catch (error) {
@@ -136,35 +129,24 @@ async function confirmUpdate() {
   }
 }
 
-async function planGuidanceNotice(cwd, cliVersion) {
-  let installed = await readOptionalFile(
-    path.join(cwd, '.agents', 'skills', 'vizzly', 'SKILL.md')
-  );
-  let guidance = await readState(agentGuidancePath(cwd));
-  if (!installed || isNewerStableVersion(guidance.cliVersion, cliVersion))
-    return null;
-
-  let { version, files } = await bundledAgentSkill();
-  if (!guidance.version) {
+async function planGuidanceNotice(install, state) {
+  let { version, files } = await bundledAgentSkill(install);
+  if (!state.version) {
     let contents = await Promise.all(
       files.map(({ filename }) =>
-        readOptionalFile(
-          path.join(cwd, '.agents', 'skills', 'vizzly', filename)
-        )
+        readOptionalFile(path.join(install.targetPath, filename))
       )
     );
     if (files.every(({ content }, index) => content === contents[index]))
-      guidance.version = version;
+      state.version = version;
   }
-  if (guidance.version === version || guidance.notifiedVersion === version)
+  if (state.version === version || state.notifiedVersion === version)
     return null;
 
-  let flag = await agentGuidanceFlag(cwd);
   return {
-    flag,
-    message: `Vizzly agent guidance has an update. Run vizzly init ${flag} to refresh it.`,
-    change: await stateChange(agentGuidancePath(cwd), {
-      ...guidance,
+    message: `Vizzly agent guidance has an update (${install.scope}). Run vizzly init ${install.args.join(' ')} to refresh it.`,
+    change: await stateChange(install.statePath, {
+      ...state,
       notifiedVersion: version,
     }),
   };
@@ -189,7 +171,8 @@ export async function notifyUpdates(options = {}) {
     let filename = path.join(getGlobalConfigDir(), 'updates.json');
     let state = await readState(filename);
     let messages = [];
-    let available = {};
+    let available = { upgradeSkills: [], guidanceUpdates: [] };
+    let changes = [];
     let cliVersion = getPackageVersion();
     if (
       isNewerStableVersion(state.latestVersion, cliVersion) &&
@@ -202,10 +185,20 @@ export async function notifyUpdates(options = {}) {
       available.cliVersion = state.latestVersion;
     }
 
-    let guidanceNotice = await planGuidanceNotice(cwd, cliVersion);
-    if (guidanceNotice) {
+    for (let install of await installedAgentSetups(cwd)) {
+      let installed = await readState(install.statePath);
+      if (
+        available.cliVersion &&
+        !isNewerStableVersion(installed.cliVersion, available.cliVersion)
+      ) {
+        available.upgradeSkills.push(install);
+      }
+      if (isNewerStableVersion(installed.cliVersion, cliVersion)) continue;
+      let guidanceNotice = await planGuidanceNotice(install, installed);
+      if (!guidanceNotice) continue;
       messages.push(guidanceNotice.message);
-      available.guidanceFlag = guidanceNotice.flag;
+      available.guidanceUpdates.push(install);
+      changes.push(guidanceNotice.change);
     }
 
     let checkDue =
@@ -215,10 +208,7 @@ export async function notifyUpdates(options = {}) {
     if (checkDue) state.lastCheckedAt = Date.now();
     // If state cannot be saved, stay quiet instead of repeating a notice on
     // every invocation. Setup's file preflight also protects against symlinks.
-    await applyChanges([
-      guidanceNotice?.change,
-      await stateChange(filename, state),
-    ]);
+    await applyChanges([...changes, await stateChange(filename, state)]);
     for (let message of messages) output.printErr(`  ${message}`);
     let check = checkDue ? checkForUpdate() : undefined;
     let updatedCli = await offerUpdate(cwd, available);

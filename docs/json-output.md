@@ -780,9 +780,11 @@ Existing config returns `status: "skipped"` and `reason: "config_exists"`.
 `changes` is empty when no files changed. Quick setup doesn't load executable
 config or plugins, and it doesn't verify screenshot capture.
 
-`--agent-skill` and `--agent-guidance` can still install or refresh agent files
-when config exists. The config status stays `"skipped"`, and `changes` lists
-the files written.
+On its own, `--agent-skill` installs or refreshes the user-level skill. Use
+`--agent-skill project` for a project copy. Both return `status: "skipped"`,
+`reason: "agent_skill_only"`, `configPath: null`, and an `agentSkill.scope` of
+`"global"` or `"project"`. Combine `--quick` with `--agent-skill` to include
+config setup. `changes` lists the files written.
 
 To set up project agents too (unchanged fields omitted):
 
@@ -799,6 +801,7 @@ vizzly init --agent-guidance --json
     "plugins": [],
     "agentSkill": {
       "status": "installed",
+      "scope": "project",
       "sourcePath": "/path/to/cli/skills/vizzly",
       "targetPath": "/path/to/project/.agents/skills/vizzly"
     },

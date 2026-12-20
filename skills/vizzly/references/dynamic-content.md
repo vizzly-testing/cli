@@ -5,18 +5,10 @@ can cause diffs. Check the images before deciding that's what happened.
 
 ## Check before changing settings
 
-1. Open the current and baseline images. Discover cloud captures through the
-   API, or inspect the latest saved local comparison:
-
-   ```bash
-   vizzly api schema sdk.listBuildScreenshots --json
-   vizzly api schema sdk.getComparisonImage --json
-   vizzly tdd screenshots show <comparison-id> --image all --json
-   ```
-
-2. Follow the discovered paths to inspect relevant captures. Note where the
-   change appears, how often it happens, the capture details, and whether it
-   appears in other builds or variants. See [CLI evidence](cli-context.md).
+1. Open the current, baseline, and diff images from
+   [a local TDD run](local-tdd.md) or [a cloud build](cli-context.md).
+2. Note where the change appears, how often it happens, the capture details,
+   and whether it appears in other runs or variants.
 3. Use fixed test data when it can remove changes unrelated to the test.
 4. Use diff regions to find changed pixels. They don't tell you why the pixels
    changed or whether to approve them.

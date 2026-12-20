@@ -25,6 +25,7 @@ test('the published package supports imports, setup, capture and static reportin
     ...process.env,
     DOTENV_CONFIG_PATH: '/dev/null',
     VIZZLY_HOME: join(directory, 'home'),
+    VIZZLY_AGENT_SKILLS_DIR: join(directory, 'agent-skills'),
     VIZZLY_LOG_LEVEL: 'error',
     VIZZLY_NO_UPDATE_NOTIFIER: '1',
   };
@@ -114,6 +115,12 @@ test('the published package supports imports, setup, capture and static reportin
     new RegExp(manifest.version.replaceAll('.', '\\.'))
   );
   cli(['init', '--quick', '--agent-skill']);
+  assert(existsSync(join(directory, 'agent-skills/vizzly/SKILL.md')));
+  assert(
+    existsSync(join(directory, 'agent-skills/vizzly/references/local-tdd.md'))
+  );
+  assert(!existsSync(join(workspace, '.agents')));
+  cli(['init', '--agent-skill', 'project']);
   assert(existsSync(join(workspace, '.agents/skills/vizzly/SKILL.md')));
 
   let portServer = createServer();

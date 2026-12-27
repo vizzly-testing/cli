@@ -122,6 +122,9 @@ jobs:
         working-directory: ./clients/vitest
         run: pnpm install --frozen-lockfile
 
+      - name: Build CLI
+        run: pnpm run build
+
       - name: Run tests
         working-directory: ./clients/vitest
         run: pnpm run test:unit

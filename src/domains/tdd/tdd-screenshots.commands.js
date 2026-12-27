@@ -3,6 +3,8 @@ import { basename, join, resolve } from 'node:path';
 import * as output from '../../shared/output.js';
 import { safePath } from '../../shared/paths.js';
 import { loadConfig as defaultLoadConfig } from '../config/config-loader.js';
+import { reportImageUrl } from '../reports/report.serializers.js';
+import { storedReportImagePath } from '../reports/report-images.js';
 import { generateScreenshotSignature } from '../screenshots/screenshot-identity.js';
 import { TddService as defaultTddService } from './tdd.service.js';
 
@@ -63,7 +65,9 @@ function resolveImagePath(imageUrl, vizzlyDir) {
 
   let relativePath;
   if (imageUrl.startsWith('/images/')) {
-    relativePath = imageUrl.slice('/images/'.length);
+    let segments = storedReportImagePath(imageUrl);
+    if (!segments) return null;
+    relativePath = join(...segments);
   } else if (imageUrl.startsWith('.vizzly/')) {
     relativePath = imageUrl.slice('.vizzly/'.length);
   } else {
@@ -414,7 +418,7 @@ function updateReportAfterAccept(report, comparison, baselinePath) {
     ...comparison,
     status: 'passed',
     baseline: baselinePath
-      ? `/images/baselines/${basename(baselinePath)}`
+      ? reportImageUrl(['baselines', basename(baselinePath)])
       : comparison.baseline,
     diffPercentage: 0,
     diff: null,

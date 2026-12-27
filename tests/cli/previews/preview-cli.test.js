@@ -1,16 +1,29 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { describe, it } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { strFromU8, unzipSync } from 'fflate';
 import { parseJSONOutput, runCLI } from '../../helpers/cli-runner.js';
+import { runTerminal, terminalTest } from '../../helpers/terminal-runner.js';
 
 let buildId = '73364d47-c49d-41fd-886b-373c59cc6804';
 let previewUrl = `https://preview.test/${buildId}`;
 
-function createWorkspace() {
-  return mkdtempSync(join(tmpdir(), 'vizzly-cli-preview-'));
+function createWorkspace(t) {
+  let workspace = mkdtempSync(join(tmpdir(), 'vizzly-cli-preview-'));
+  t.after(() => rmSync(workspace, { recursive: true, force: true }));
+  return workspace;
 }
 
 describe('commands/preview CLI', () => {
@@ -44,61 +57,166 @@ describe('commands/preview CLI', () => {
     assert.doesNotMatch(result.stderr, /API token required/);
   });
 
-  it('shows the files selected for a dry run without requiring an API token', async () => {
-    let workspace = createWorkspace();
+  it('lists preview files without loading project config or needing a build or token', async t => {
+    let workspace = createWorkspace(t);
     let previewDir = join(workspace, 'dist');
     mkdirSync(join(previewDir, 'assets'), { recursive: true });
     writeFileSync(join(previewDir, 'index.html'), '<html />');
     writeFileSync(join(previewDir, 'assets', 'app.js'), 'console.log(1)');
     writeFileSync(join(previewDir, 'package.json'), '{}');
+    let configPath = join(workspace, 'vizzly.config.js');
+    let envPath = join(workspace, '.env');
+    writeFileSync(envPath, 'VIZZLY_TEST_VALUE=fixture\n');
+    let configMarker = join(workspace, 'config-loaded');
+    writeFileSync(
+      configPath,
+      `import { writeFileSync } from 'node:fs';
+       writeFileSync(${JSON.stringify(configMarker)}, 'config loaded');
+       export default {};`
+    );
 
-    let result = await runCLI(
-      [
+    await withPreviewApiServer(async ({ apiUrl, requests }) => {
+      let result = await runCLI(
+        [
+          '--no-color',
+          '-vc',
+          configPath,
+          '--json',
+          'preview',
+          previewDir,
+          '--dry-run',
+          '--open',
+        ],
+        {
+          cwd: workspace,
+          env: {
+            VIZZLY_API_URL: apiUrl,
+            DOTENV_CONFIG_PATH: envPath,
+            DOTENV_CONFIG_QUIET: 'false',
+          },
+        }
+      );
+
+      assert.strictEqual(result.code, 0, result.stderr);
+      assert.strictEqual(result.stderr, '');
+      assert.strictEqual(existsSync(configMarker), false);
+      assert.deepStrictEqual(requests, []);
+
+      let payload = JSON.parse(result.stdout);
+      assert.strictEqual(payload.status, 'data');
+      assert.strictEqual(payload.data.dryRun, true);
+      assert.strictEqual(payload.data.fileCount, 2);
+      assert.deepStrictEqual(payload.data.files.map(file => file.path).sort(), [
+        'assets/app.js',
+        'index.html',
+      ]);
+    });
+  });
+
+  terminalTest(
+    'leaves update state alone in an interactive dry run',
+    async t => {
+      let workspace = createWorkspace(t);
+      let previewDir = join(workspace, 'dist');
+      mkdirSync(previewDir);
+      writeFileSync(join(previewDir, 'index.html'), '<html />');
+      let stateDir = join(workspace, 'user-state');
+      mkdirSync(stateDir);
+      let updateFile = join(stateDir, 'updates.json');
+      let initialState = JSON.stringify({ lastCheckedAt: Date.now() });
+      writeFileSync(updateFile, initialState);
+
+      let entry = fileURLToPath(
+        new URL('../../../src/adapters/cli/cli.js', import.meta.url)
+      );
+      let result = await runTerminal(
+        t,
+        workspace,
+        [],
+        {},
+        ['preview', previewDir, '--dry-run'],
+        entry
+      );
+
+      assert.strictEqual(result.code, 0, result.output);
+      assert.match(result.output, /Dry run - would upload 1 files/);
+      assert.strictEqual(readFileSync(updateFile, 'utf8'), initialState);
+    }
+  );
+
+  it('uploads exactly the files shown in dry run and returns the server URL', async t => {
+    let workspace = createWorkspace(t);
+    let previewDir = join(workspace, 'dist');
+    let expected = {
+      'assets/__proto__': 'literal filename',
+      'assets/café app.js': 'console.log(1)',
+      'assets/empty.txt': '',
+      'index.html': '<html />',
+      'package.json': '{}',
+    };
+    for (let [file, content] of Object.entries({
+      ...expected,
+      '.env': 'fixture',
+      '.private/data.txt': 'fixture',
+      'assets/draft.json': '{}',
+      'assets/internal/notes.txt': 'fixture',
+      'assets/generated-v1/data.json': '{}',
+      'assets/node_modules/package/index.js': 'fixture',
+      'assets/metadata.json': '{}',
+      'assets/bundle.js.map': '{}',
+    })) {
+      mkdirSync(dirname(join(previewDir, file)), { recursive: true });
+      writeFileSync(join(previewDir, file), content);
+    }
+    writeFileSync(join(workspace, 'fixture.txt'), 'outside the preview');
+    try {
+      symlinkSync(
+        join(workspace, 'fixture.txt'),
+        join(previewDir, 'assets', 'linked.txt'),
+        'file'
+      );
+    } catch (error) {
+      if (process.platform !== 'win32' || error.code !== 'EPERM') throw error;
+      t.diagnostic(
+        'Symlink fixture requires Windows Developer Mode or elevated privileges'
+      );
+    }
+
+    await withPreviewApiServer(async ({ apiUrl, requests }) => {
+      let envPath = join(workspace, 'preview-upload.env');
+      writeFileSync(envPath, 'VIZZLY_TOKEN=vzt_test_token\n');
+      let args = [
         '--no-color',
         '--json',
         'preview',
         previewDir,
         '--build',
         buildId,
-        '--dry-run',
-      ],
-      { cwd: workspace }
-    );
+        '-x',
+        'draft.json',
+        '-x',
+        'internal/',
+        '-x',
+        'generated-*/',
+        '-x',
+        'assets/metadata.json',
+        '-i',
+        'package.json',
+      ];
+      let options = {
+        cwd: workspace,
+        env: { VIZZLY_API_URL: apiUrl, DOTENV_CONFIG_PATH: envPath },
+      };
+      let dryRun = await runCLI([...args, '--dry-run'], options);
+      assert.strictEqual(dryRun.code, 0, dryRun.stderr);
+      assert.deepStrictEqual(requests, []);
+      let planned = JSON.parse(dryRun.stdout)
+        .data.files.map(file => file.path)
+        .sort();
+      assert.deepStrictEqual(planned, Object.keys(expected).sort());
 
-    assert.strictEqual(result.code, 0);
-    assert.strictEqual(result.stderr, '');
-
-    let payload = JSON.parse(result.stdout);
-    assert.strictEqual(payload.status, 'data');
-    assert.strictEqual(payload.data.dryRun, true);
-    assert.strictEqual(payload.data.fileCount, 2);
-    assert.deepStrictEqual(payload.data.files.map(file => file.path).sort(), [
-      'assets/app.js',
-      'index.html',
-    ]);
-  });
-
-  it('uploads a preview through the CLI and returns the server URL', async () => {
-    let workspace = createWorkspace();
-    let previewDir = join(workspace, 'dist');
-    mkdirSync(join(previewDir, 'assets'), { recursive: true });
-    writeFileSync(join(previewDir, 'index.html'), '<html />');
-    writeFileSync(join(previewDir, 'assets', 'app.js'), 'console.log(1)');
-    writeFileSync(join(previewDir, 'package.json'), '{}');
-
-    await withPreviewApiServer(async ({ apiUrl, requests }) => {
-      let result = await runCLI(
-        ['--no-color', '--json', 'preview', previewDir, '--build', buildId],
-        {
-          cwd: workspace,
-          env: {
-            VIZZLY_API_URL: apiUrl,
-            VIZZLY_TOKEN: 'vzt_test_token',
-          },
-        }
-      );
-
-      assert.strictEqual(result.code, 0);
+      let result = await runCLI(args, options);
+      assert.strictEqual(result.code, 0, result.stderr);
       assert.strictEqual(result.stderr, '');
 
       let payload = JSON.parse(result.stdout);
@@ -106,10 +224,7 @@ describe('commands/preview CLI', () => {
       assert.strictEqual(payload.data.success, true);
       assert.strictEqual(payload.data.buildId, buildId);
       assert.strictEqual(payload.data.previewUrl, previewUrl);
-      assert.strictEqual(payload.data.files, 2);
-      assert.ok(requests[1].body.includes('index.html'));
-      assert.ok(requests[1].body.includes('assets/app.js'));
-      assert.strictEqual(requests[1].body.includes('package.json'), false);
+      assert.strictEqual(payload.data.files, planned.length);
       assert.deepStrictEqual(
         requests.map(request => `${request.method} ${request.url}`),
         [
@@ -118,6 +233,30 @@ describe('commands/preview CLI', () => {
         ]
       );
       assert.match(requests[1].contentType, /multipart\/form-data/);
+      let { body, contentType } = requests[1];
+      let form = await new Request(apiUrl, {
+        method: 'POST',
+        headers: { 'content-type': contentType },
+        body,
+      }).formData();
+      let zip = new Uint8Array(await form.get('file').arrayBuffer());
+      let archived = [];
+      let contents = unzipSync(zip, {
+        filter: entry => {
+          archived.push(entry.name);
+          return true;
+        },
+      });
+      assert.deepStrictEqual(archived.sort(), planned);
+      assert.deepStrictEqual(
+        Object.fromEntries(
+          Object.entries(contents).map(([name, bytes]) => [
+            name,
+            strFromU8(bytes),
+          ])
+        ),
+        expected
+      );
     });
   });
 });
@@ -144,7 +283,6 @@ async function withPreviewApiServer(callback) {
     ) {
       return respond(res, {
         previewUrl,
-        uploaded: 2,
         totalBytes: body.length,
         newBytes: body.length,
         reusedBlobs: 0,

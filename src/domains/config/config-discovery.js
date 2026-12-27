@@ -4,7 +4,11 @@ import {
   defaultLoadersSync,
   getDefaultSearchPlacesSync,
 } from 'cosmiconfig';
-import { readOptionalFile } from '../../shared/files.js';
+import {
+  inspectContainedEntry,
+  readContainedFile,
+  readOptionalFile,
+} from '../../shared/files.js';
 
 let searchPlaces = getDefaultSearchPlacesSync('vizzly');
 
@@ -75,4 +79,53 @@ export async function discoverConfig({
     return candidate;
   }
   return inspectConfig(path.resolve(cwd, 'vizzly.config.js'), allowInvalid);
+}
+
+export async function readPlanningConfig({
+  cwd = process.cwd(),
+  configPath,
+} = {}) {
+  for (let place of configPath ? [configPath] : searchPlaces) {
+    let filename = path.resolve(cwd, place);
+    let format = configFormat(filename);
+    let dataFile = ['package', 'json', 'yaml'].includes(format);
+    if (format === 'yaml' && !path.extname(filename)) {
+      dataFile = ['.vizzlyrc', 'vizzlyrc'].includes(path.basename(filename));
+    }
+    if (!dataFile) {
+      if (configPath)
+        throw new Error(
+          'Static-site dry run requires JSON or YAML configuration.'
+        );
+      let entry = await inspectContainedEntry(cwd, place);
+      if (entry?.entry.isFile()) return { config: {}, skippedExecutable: true };
+      continue;
+    }
+
+    let bytes = configPath
+      ? await readContainedFile(path.dirname(filename), path.basename(filename))
+      : await readContainedFile(cwd, place);
+    if (!bytes) {
+      if (configPath)
+        throw new Error(
+          'Static-site dry run requires a regular configuration file.'
+        );
+      continue;
+    }
+    let source = bytes.toString('utf8').trim();
+    if (!source) continue;
+    try {
+      let parsed =
+        format === 'yaml'
+          ? defaultLoadersSync.noExt(filename, source)
+          : JSON.parse(source);
+      let config = format === 'package' ? parsed?.vizzly : parsed;
+      if (config != null) return { config, skippedExecutable: false };
+    } catch (error) {
+      throw new Error(
+        `Unable to read static-site dry-run configuration ${filename}: ${error.message}`
+      );
+    }
+  }
+  return { config: {}, skippedExecutable: false };
 }

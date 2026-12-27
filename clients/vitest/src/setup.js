@@ -75,7 +75,7 @@ export function shouldFailOnDiff(override = null) {
 }
 
 // Custom matcher that completely replaces Vitest's toMatchScreenshot
-// This runs in browser context, so we make direct HTTP calls instead of using Node SDK
+// Vitest captures in the browser and forwards the PNG through its Node process.
 async function toMatchScreenshot(element, name, options = {}) {
   let args = normalizeScreenshotMatcherArgs(name, options);
   name = args.name;
@@ -94,61 +94,36 @@ async function toMatchScreenshot(element, name, options = {}) {
   }
 
   // Import page from Vitest browser context
-  let { page } = await import('vitest/browser');
-
-  // Take screenshot - Vitest browser mode returns a file path, not the image data
-  let screenshotPath;
-  if (isElementScreenshotTarget(element, page)) {
-    let captureOptions = buildScreenshotCaptureOptions(options, {
-      element: true,
-    });
-    screenshotPath = await element.screenshot(captureOptions);
-  } else {
-    // It's the page object
-    let captureOptions = buildScreenshotCaptureOptions(options);
-    screenshotPath = await page.screenshot(captureOptions);
-  }
+  let { page, commands } = await import('vitest/browser');
+  let isElement = isElementScreenshotTarget(element, page);
+  let target = isElement ? element : page;
+  let { base64 } = await target.screenshot({
+    ...buildScreenshotCaptureOptions(options, { element: isElement }),
+    base64: true,
+  });
 
   let screenshotName = name || `screenshot-${Date.now()}`;
 
   // Prepare properties
   let properties = buildScreenshotProperties(options, window.location.href, {
-    element: isElementScreenshotTarget(element, page),
+    element: isElement,
   });
-  let isElement = isElementScreenshotTarget(element, page);
 
   try {
-    // Vitest browser mode saves screenshots to disk and returns the file path
-    // The TDD server can read the file directly since it's on the same machine
-    // Just send the path as-is
-    let response = await fetch(`${serverUrl}/screenshot`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        name: screenshotName,
-        image: screenshotPath, // Send file path directly
-        type: 'file-path',
-        buildId: buildId || null,
-        properties,
-        threshold: options.threshold,
-        minClusterSize: options.minClusterSize,
-        fullPage: !isElement ? options.fullPage : undefined,
-        captureMode: isElement
-          ? 'element'
-          : options.fullPage === true
-            ? 'full_page'
-            : 'viewport',
-        deviceScaleFactor: window.devicePixelRatio,
-      }),
+    let result = await commands.vizzlySubmitScreenshot({
+      name: screenshotName,
+      image: base64,
+      properties,
+      threshold: options.threshold,
+      minClusterSize: options.minClusterSize,
+      fullPage: !isElement ? options.fullPage : undefined,
+      captureMode: isElement
+        ? 'element'
+        : options.fullPage === true
+          ? 'full_page'
+          : 'viewport',
+      deviceScaleFactor: window.devicePixelRatio,
     });
-
-    if (!response.ok) {
-      throw new Error(`HTTP ${response.status}: ${response.statusText}`);
-    }
-
-    let result = await response.json();
 
     // Local runs also have build IDs; the server response identifies TDD mode.
     if (buildId && result.tddMode !== true) {

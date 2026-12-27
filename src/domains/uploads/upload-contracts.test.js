@@ -540,10 +540,7 @@ describe('uploader/core', () => {
 
   describe('buildScreenshotPattern', () => {
     it('builds glob pattern', () => {
-      assert.strictEqual(
-        buildScreenshotPattern('/path/to/screenshots'),
-        '/path/to/screenshots/**/*.png'
-      );
+      assert.strictEqual(buildScreenshotPattern(), '**/*.png');
     });
   });
 

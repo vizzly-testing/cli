@@ -217,28 +217,28 @@ describe('services/config-service', () => {
 
       await service.updateConfig('project', { comparison: { threshold: 4.0 } });
 
-      let configPath = join(tempDir, 'vizzly.config.js');
+      let configPath = join(tempDir, '.vizzlyrc.json');
       assert.ok(existsSync(configPath), 'Should create config file');
 
-      let content = readFileSync(configPath, 'utf8');
-      assert.ok(content.includes('defineConfig'), 'Should use defineConfig');
-      assert.ok(content.includes('4'), 'Should include threshold value');
+      let config = JSON.parse(readFileSync(configPath, 'utf8'));
+      assert.deepStrictEqual(config, { comparison: { threshold: 4 } });
     });
 
     it('updates existing project config', async () => {
-      // Create initial config
+      let configPath = join(tempDir, '.vizzlyrc.json');
       writeFileSync(
-        join(tempDir, 'vizzly.config.js'),
-        `export default { comparison: { threshold: 2.0 }, server: { port: 3000 } };`
+        configPath,
+        JSON.stringify({ comparison: { threshold: 2 }, server: { port: 3000 } })
       );
 
       let service = createConfigService({ workingDir: tempDir });
       await service.updateConfig('project', { comparison: { threshold: 6.0 } });
 
-      // Read the file directly to verify write (cosmiconfig may cache)
-      let content = readFileSync(join(tempDir, 'vizzly.config.js'), 'utf8');
-      assert.ok(content.includes('6'), 'Should have updated threshold');
-      assert.ok(content.includes('3000'), 'Should preserve port');
+      let config = JSON.parse(readFileSync(configPath, 'utf8'));
+      assert.deepStrictEqual(config, {
+        comparison: { threshold: 6 },
+        server: { port: 3000 },
+      });
     });
 
     it('returns success result with path', async () => {
@@ -249,7 +249,7 @@ describe('services/config-service', () => {
       });
 
       assert.strictEqual(result.success, true);
-      assert.ok(result.path.includes('vizzly.config'));
+      assert.strictEqual(result.path, join(tempDir, '.vizzlyrc.json'));
     });
   });
 

@@ -1,257 +1,286 @@
-import assert from 'node:assert';
-import { describe, it } from 'node:test';
-import {
-  createMockRequest,
-  createMockResponse,
-} from '../../../tests/helpers/http-mocks.js';
-import { createConfigRouter } from './config.routes.js';
+import assert from 'node:assert/strict';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { beforeEach, describe, it } from 'node:test';
+import { createHttpServer } from '../../adapters/http/http-server.js';
+import { createConfigService } from './config.service.js';
 
-/**
- * Creates a mock config service
- */
-function createMockConfigService(results = {}) {
-  return {
-    getConfig: async _scope => {
-      if (results.getConfigError) {
-        throw results.getConfigError;
-      }
-      return results.config || { threshold: 0.1 };
-    },
-    updateConfig: async (_scope, _data) => {
-      if (results.updateConfigError) {
-        throw results.updateConfigError;
-      }
-      return results.updateResult || { updated: true };
-    },
-    validateConfig: async _data => {
-      if (results.validateError) {
-        throw results.validateError;
-      }
-      return results.validateResult || { valid: true };
-    },
+async function startSettingsServer(
+  t,
+  project,
+  configService = createConfigService({ workingDir: project })
+) {
+  let server = createHttpServer(0, null, {
+    configService,
+    workingDir: project,
+  });
+  await server.start();
+  t.after(() => server.stop());
+  let { port } = server.getServer().address();
+
+  return async (path = '', body) => {
+    let response = await fetch(
+      `http://127.0.0.1:${port}/api/config${path}`,
+      body === undefined
+        ? undefined
+        : {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body),
+          }
+    );
+    return { status: response.status, body: await response.json() };
   };
 }
 
-describe('server/routers/config', () => {
-  describe('createConfigRouter', () => {
-    it('returns false for non-config paths', async () => {
-      let handler = createConfigRouter({
-        configService: createMockConfigService(),
-      });
-      let req = createMockRequest('GET');
-      let res = createMockResponse();
+describe('dashboard settings API', () => {
+  let project;
+  let home;
 
-      let result = await handler(req, res, '/other');
+  beforeEach(async t => {
+    project = await mkdtemp(join(tmpdir(), 'vizzly-settings-'));
+    home = join(project, 'home');
+    await mkdir(home);
+    let originalEnv = {};
+    for (let key of [
+      'VIZZLY_HOME',
+      'VIZZLY_THRESHOLD',
+      'VIZZLY_MIN_CLUSTER_SIZE',
+      'VIZZLY_PORT',
+      'VIZZLY_SETTINGS_TEST_TOKEN',
+    ]) {
+      originalEnv[key] = process.env[key];
+      delete process.env[key];
+    }
+    process.env.VIZZLY_HOME = home;
+    t.after(async () => {
+      for (let [key, value] of Object.entries(originalEnv)) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+      await rm(project, { recursive: true, force: true });
+    });
+  });
 
-      assert.strictEqual(result, false);
+  it('returns just the typed settings from merged, project, and global config', async t => {
+    let projectConfig = {
+      apiKey: 'project-credential',
+      comparison: { threshold: 4, privateKey: 'comparison-credential' },
+      plugin: { serviceCredential: 'plugin-credential' },
+      build: { name: { contents: 'name-credential' } },
+    };
+    let globalConfig = {
+      token: 'login-credential',
+      settings: {
+        server: { port: 3000, timeout: 45000, privateKey: 'server-credential' },
+        arbitrary: { password: 'global-credential' },
+      },
+    };
+    await writeFile(
+      join(project, '.vizzlyrc.json'),
+      JSON.stringify(projectConfig)
+    );
+    await writeFile(join(home, 'config.json'), JSON.stringify(globalConfig));
+    let request = await startSettingsServer(t, project);
+
+    let merged = await request();
+    assert.equal(merged.status, 200);
+    assert.deepEqual(merged.body, {
+      config: {
+        comparison: { threshold: 4, minClusterSize: 2 },
+        server: { port: 3000, timeout: 45000 },
+        build: { environment: 'test' },
+        tdd: { openReport: false },
+      },
+      sources: { comparison: 'project', server: 'global', build: 'project' },
+      projectConfigWritable: true,
     });
 
-    it('returns 503 when configService is unavailable', async () => {
-      let handler = createConfigRouter({ configService: null });
-      let req = createMockRequest('GET');
-      let res = createMockResponse();
+    let scoped = await request('/project');
+    assert.equal(scoped.status, 200);
+    assert.deepEqual(scoped.body.config, { comparison: { threshold: 4 } });
 
-      let result = await handler(req, res, '/api/config');
+    let global = await request('/global');
+    assert.equal(global.status, 200);
+    assert.deepEqual(global.body.config, {
+      server: { port: 3000, timeout: 45000 },
+    });
+  });
 
-      assert.strictEqual(result, true);
-      assert.strictEqual(res.statusCode, 503);
-      let body = res.getParsedBody();
-      assert.ok(body.error.includes('not available'));
+  it('saves the Vizzly section without replacing package metadata or existing credentials', async t => {
+    let filename = join(project, 'package.json');
+    let manifest = {
+      name: 'example-app',
+      scripts: { test: 'node --test' },
+      dependencies: { example: '^1.0.0' },
+      vizzly: {
+        apiKey: 'project-credential',
+        comparison: { threshold: 4 },
+        plugin: { serviceCredential: 'plugin-credential' },
+      },
+    };
+    await writeFile(filename, JSON.stringify(manifest));
+    let request = await startSettingsServer(t, project);
+
+    let update = await request('/project', { comparison: { threshold: 7 } });
+    assert.deepEqual(update, {
+      status: 200,
+      body: { success: true, path: filename },
+    });
+    let saved = JSON.parse(await readFile(filename, 'utf8'));
+    assert.deepEqual(saved, {
+      ...manifest,
+      vizzly: { ...manifest.vizzly, comparison: { threshold: 7 } },
+    });
+    assert.deepEqual((await request('/project')).body.config, {
+      comparison: { threshold: 7 },
+    });
+  });
+
+  it('creates data config for a new project and keeps subsequent saves editable', async t => {
+    let request = await startSettingsServer(t, project);
+    let initial = await request();
+    assert.equal(initial.status, 200);
+    assert.equal(initial.body.projectConfigWritable, true);
+
+    let first = await request('/project', { comparison: { threshold: 5 } });
+    let responses = await Promise.all([
+      request('/project', { tdd: { openReport: true } }),
+      request('/project', { server: { port: 3000 } }),
+    ]);
+    let filename = join(project, '.vizzlyrc.json');
+    assert.equal(first.status, 200);
+    for (let response of responses) {
+      assert.deepEqual(response, {
+        status: 200,
+        body: { success: true, path: filename },
+      });
+    }
+    assert.deepEqual(JSON.parse(await readFile(filename, 'utf8')), {
+      comparison: { threshold: 5 },
+      tdd: { openReport: true },
+      server: { port: 3000 },
+    });
+  });
+
+  it('reads and saves the explicitly selected config without changing the default file', async t => {
+    let defaultPath = join(project, '.vizzlyrc.json');
+    let selected = join(project, 'capture.json');
+    let initialDefault = JSON.stringify({ comparison: { threshold: 2 } });
+    await writeFile(defaultPath, initialDefault);
+    await writeFile(selected, JSON.stringify({ comparison: { threshold: 4 } }));
+    let request = await startSettingsServer(
+      t,
+      project,
+      createConfigService({ workingDir: project, configPath: 'capture.json' })
+    );
+
+    assert.equal((await request()).body.config.comparison.threshold, 4);
+    let saved = await request('/project', { comparison: { threshold: 8 } });
+    assert.deepEqual(saved, {
+      status: 200,
+      body: { success: true, path: selected },
+    });
+    assert.equal((await request()).body.config.comparison.threshold, 8);
+    assert.equal(await readFile(defaultPath, 'utf8'), initialDefault);
+
+    await rm(selected);
+    assert.equal((await request()).body.projectConfigWritable, false);
+    assert.equal(
+      (await request('/project', { comparison: { threshold: 9 } })).status,
+      409
+    );
+    assert.equal(await readFile(defaultPath, 'utf8'), initialDefault);
+  });
+
+  it('marks executable config read-only and leaves its source and environment values off disk', async t => {
+    let filename = join(project, 'vizzly.config.js');
+    let marker = join(project, 'config-loaded');
+    let source = [
+      "import { writeFileSync } from 'node:fs';",
+      "writeFileSync(new URL('./config-loaded', import.meta.url), 'loaded');",
+      'export default {',
+      '  apiKey: process.env.VIZZLY_SETTINGS_TEST_TOKEN,',
+      '  comparison: { threshold: 4 },',
+      '};',
+    ].join('\n');
+    process.env.VIZZLY_SETTINGS_TEST_TOKEN = 'private-fixture-value';
+    await writeFile(filename, source);
+    let request = await startSettingsServer(t, project);
+
+    let update = await request('/project', { comparison: { threshold: 7 } });
+    assert.deepEqual(update, {
+      status: 409,
+      body: {
+        error:
+          'Edit the project config file directly to change these settings.',
+      },
+    });
+    await assert.rejects(readFile(marker), { code: 'ENOENT' });
+    assert.equal(await readFile(filename, 'utf8'), source);
+    await assert.rejects(readFile(join(project, '.vizzlyrc.json')), {
+      code: 'ENOENT',
     });
 
-    describe('GET /api/config', () => {
-      it('returns merged config', async () => {
-        let handler = createConfigRouter({
-          configService: createMockConfigService({
-            config: { threshold: 0.5 },
-          }),
-        });
-        let req = createMockRequest('GET');
-        let res = createMockResponse();
+    let settings = await request();
+    assert.equal(settings.status, 200);
+    assert.equal(settings.body.projectConfigWritable, false);
+    assert.equal(settings.body.config.comparison.threshold, 4);
+    assert.ok(!JSON.stringify(settings.body).includes('private-fixture-value'));
+  });
 
-        await handler(req, res, '/api/config');
+  it('returns stable messages when project settings cannot be read or saved', async t => {
+    let filename = join(project, '.vizzlyrc.json');
+    let invalidConfig = '{ private-fixture-value }';
+    await writeFile(filename, invalidConfig);
+    let request = await startSettingsServer(t, project);
 
-        assert.strictEqual(res.statusCode, 200);
-        let body = res.getParsedBody();
-        assert.strictEqual(body.threshold, 0.5);
-      });
-
-      it('returns 500 on error', async () => {
-        let handler = createConfigRouter({
-          configService: createMockConfigService({
-            getConfigError: new Error('Config load failed'),
-          }),
-        });
-        let req = createMockRequest('GET');
-        let res = createMockResponse();
-
-        await handler(req, res, '/api/config');
-
-        assert.strictEqual(res.statusCode, 500);
-        let body = res.getParsedBody();
-        assert.ok(body.error.includes('Config load failed'));
-      });
+    assert.deepEqual(await request('/project'), {
+      status: 500,
+      body: { error: 'Could not load project settings.' },
     });
-
-    describe('GET /api/config/project', () => {
-      it('returns project config', async () => {
-        let handler = createConfigRouter({
-          configService: createMockConfigService({ config: { port: 3000 } }),
-        });
-        let req = createMockRequest('GET');
-        let res = createMockResponse();
-
-        await handler(req, res, '/api/config/project');
-
-        assert.strictEqual(res.statusCode, 200);
-        let body = res.getParsedBody();
-        assert.strictEqual(body.port, 3000);
-      });
-
-      it('returns 500 on error', async () => {
-        let handler = createConfigRouter({
-          configService: createMockConfigService({
-            getConfigError: new Error('Project config failed'),
-          }),
-        });
-        let req = createMockRequest('GET');
-        let res = createMockResponse();
-
-        await handler(req, res, '/api/config/project');
-
-        assert.strictEqual(res.statusCode, 500);
-      });
+    assert.deepEqual(await request(), {
+      status: 500,
+      body: { error: 'Could not load settings.' },
     });
+    assert.deepEqual(
+      await request('/project', { comparison: { threshold: 7 } }),
+      {
+        status: 500,
+        body: { error: 'Could not save project settings.' },
+      }
+    );
+    assert.equal(await readFile(filename, 'utf8'), invalidConfig);
+  });
 
-    describe('GET /api/config/global', () => {
-      it('returns global config', async () => {
-        let handler = createConfigRouter({
-          configService: createMockConfigService({ config: { port: 4000 } }),
-        });
-        let req = createMockRequest('GET');
-        let res = createMockResponse();
+  it('validates settings without modifying global configuration', async t => {
+    let filename = join(home, 'config.json');
+    let config = {
+      token: 'login-credential',
+      settings: { server: { port: 3000 } },
+    };
+    await writeFile(filename, JSON.stringify(config));
+    let request = await startSettingsServer(t, project);
 
-        await handler(req, res, '/api/config/global');
+    let invalid = await request('/validate', { server: { port: 100000 } });
+    assert.equal(invalid.status, 200);
+    assert.equal(invalid.body.valid, false);
+    assert.ok(invalid.body.errors.some(error => error.includes('server.port')));
+    assert.deepEqual(JSON.parse(await readFile(filename, 'utf8')), config);
 
-        assert.strictEqual(res.statusCode, 200);
-        let body = res.getParsedBody();
-        assert.strictEqual(body.port, 4000);
-      });
-
-      it('returns 500 on error', async () => {
-        let handler = createConfigRouter({
-          configService: createMockConfigService({
-            getConfigError: new Error('Global config failed'),
-          }),
-        });
-        let req = createMockRequest('GET');
-        let res = createMockResponse();
-
-        await handler(req, res, '/api/config/global');
-
-        assert.strictEqual(res.statusCode, 500);
-      });
+    let update = await request('/global', { server: { port: 4000 } });
+    assert.deepEqual(update, { status: 200, body: { success: true } });
+    assert.deepEqual(JSON.parse(await readFile(filename, 'utf8')), {
+      token: 'login-credential',
+      settings: { server: { port: 4000 } },
     });
+  });
 
-    describe('POST /api/config/project', () => {
-      it('updates project config', async () => {
-        let handler = createConfigRouter({
-          configService: createMockConfigService({
-            updateResult: { saved: true },
-          }),
-        });
-        let req = createMockRequest('POST', { threshold: 0.2 });
-        let res = createMockResponse();
-
-        await handler(req, res, '/api/config/project');
-
-        assert.strictEqual(res.statusCode, 200);
-        let body = res.getParsedBody();
-        assert.strictEqual(body.success, true);
-        assert.strictEqual(body.saved, true);
-      });
-
-      it('returns 500 on error', async () => {
-        let handler = createConfigRouter({
-          configService: createMockConfigService({
-            updateConfigError: new Error('Update failed'),
-          }),
-        });
-        let req = createMockRequest('POST', { threshold: 0.2 });
-        let res = createMockResponse();
-
-        await handler(req, res, '/api/config/project');
-
-        assert.strictEqual(res.statusCode, 500);
-        let body = res.getParsedBody();
-        assert.ok(body.error.includes('Update failed'));
-      });
-    });
-
-    describe('POST /api/config/global', () => {
-      it('updates global config', async () => {
-        let handler = createConfigRouter({
-          configService: createMockConfigService({
-            updateResult: { saved: true },
-          }),
-        });
-        let req = createMockRequest('POST', { threshold: 0.3 });
-        let res = createMockResponse();
-
-        await handler(req, res, '/api/config/global');
-
-        assert.strictEqual(res.statusCode, 200);
-        let body = res.getParsedBody();
-        assert.strictEqual(body.success, true);
-      });
-
-      it('returns 500 on error', async () => {
-        let handler = createConfigRouter({
-          configService: createMockConfigService({
-            updateConfigError: new Error('Global update failed'),
-          }),
-        });
-        let req = createMockRequest('POST', { threshold: 0.3 });
-        let res = createMockResponse();
-
-        await handler(req, res, '/api/config/global');
-
-        assert.strictEqual(res.statusCode, 500);
-      });
-    });
-
-    describe('POST /api/config/validate', () => {
-      it('validates config', async () => {
-        let handler = createConfigRouter({
-          configService: createMockConfigService({
-            validateResult: { valid: true, errors: [] },
-          }),
-        });
-        let req = createMockRequest('POST', { threshold: 0.1 });
-        let res = createMockResponse();
-
-        await handler(req, res, '/api/config/validate');
-
-        assert.strictEqual(res.statusCode, 200);
-        let body = res.getParsedBody();
-        assert.strictEqual(body.valid, true);
-      });
-
-      it('returns 500 on validation error', async () => {
-        let handler = createConfigRouter({
-          configService: createMockConfigService({
-            validateError: new Error('Validation failed'),
-          }),
-        });
-        let req = createMockRequest('POST', { threshold: 'invalid' });
-        let res = createMockResponse();
-
-        await handler(req, res, '/api/config/validate');
-
-        assert.strictEqual(res.statusCode, 500);
-        let body = res.getParsedBody();
-        assert.ok(body.error.includes('Validation failed'));
-      });
-    });
+  it('reports unavailable settings when the local server has no settings service', async t => {
+    let request = await startSettingsServer(t, project, null);
+    let response = await request();
+    assert.equal(response.status, 503);
+    assert.match(response.body.error, /not available/);
   });
 });

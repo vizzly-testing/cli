@@ -35,6 +35,17 @@ test('SDK starts one real capture server, delivers capture events, and closes it
   sdk.on('server:stopped', event => stops.push(event));
   let server = await sdk.start();
   assert.deepEqual(await sdk.start(), server);
+  for (let headers of [
+    { origin: 'https://unrelated.example' },
+    { 'sec-fetch-site': 'same-origin' },
+  ]) {
+    let denied = await fetch(`${server.url}/screenshot`, {
+      method: 'POST',
+      headers,
+    });
+    assert.equal(denied.status, 403);
+    await denied.text();
+  }
   await sdk.screenshot('homepage', image, {
     buildId: 'sdk-build',
     threshold: 0,

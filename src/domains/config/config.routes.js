@@ -5,6 +5,7 @@ import {
   sendSuccess,
 } from '../../adapters/http/middleware/response.js';
 import * as output from '../../shared/output.js';
+import { serializeDashboardSettings } from './config.serializers.js';
 
 /**
  * Config Router
@@ -29,11 +30,11 @@ export function createConfigRouter({ configService }) {
     if (req.method === 'GET' && pathname === '/api/config') {
       try {
         let configData = await configService.getConfig('merged');
-        sendSuccess(res, configData);
+        sendSuccess(res, serializeDashboardSettings(configData));
         return true;
       } catch (error) {
         output.debug('Error fetching config:', { error: error.message });
-        sendError(res, 500, error.message);
+        sendError(res, 500, 'Could not load settings.');
         return true;
       }
     }
@@ -42,13 +43,13 @@ export function createConfigRouter({ configService }) {
     if (req.method === 'GET' && pathname === '/api/config/project') {
       try {
         let configData = await configService.getConfig('project');
-        sendSuccess(res, configData);
+        sendSuccess(res, serializeDashboardSettings(configData));
         return true;
       } catch (error) {
         output.debug('Error fetching project config:', {
           error: error.message,
         });
-        sendError(res, 500, error.message);
+        sendError(res, 500, 'Could not load project settings.');
         return true;
       }
     }
@@ -57,11 +58,11 @@ export function createConfigRouter({ configService }) {
     if (req.method === 'GET' && pathname === '/api/config/global') {
       try {
         let configData = await configService.getConfig('global');
-        sendSuccess(res, configData);
+        sendSuccess(res, serializeDashboardSettings(configData));
         return true;
       } catch (error) {
         output.debug('Error fetching global config:', { error: error.message });
-        sendError(res, 500, error.message);
+        sendError(res, 500, 'Could not load global settings.');
         return true;
       }
     }
@@ -71,13 +72,29 @@ export function createConfigRouter({ configService }) {
       try {
         let body = await parseJsonBody(req);
         let result = await configService.updateConfig('project', body);
-        sendSuccess(res, { success: true, ...result });
+        sendSuccess(res, { success: true, path: result.path });
         return true;
       } catch (error) {
+        if (error.code === 'PROJECT_CONFIG_READ_ONLY') {
+          sendError(
+            res,
+            409,
+            'Edit the project config file directly to change these settings.'
+          );
+          return true;
+        }
+        if (error.code === 'PROJECT_CONFIG_CHANGED') {
+          sendError(
+            res,
+            409,
+            'The project config changed before settings could be saved.'
+          );
+          return true;
+        }
         output.debug('Error updating project config:', {
           error: error.message,
         });
-        sendError(res, 500, error.message);
+        sendError(res, 500, 'Could not save project settings.');
         return true;
       }
     }
@@ -86,12 +103,12 @@ export function createConfigRouter({ configService }) {
     if (req.method === 'POST' && pathname === '/api/config/global') {
       try {
         let body = await parseJsonBody(req);
-        let result = await configService.updateConfig('global', body);
-        sendSuccess(res, { success: true, ...result });
+        await configService.updateConfig('global', body);
+        sendSuccess(res, { success: true });
         return true;
       } catch (error) {
         output.debug('Error updating global config:', { error: error.message });
-        sendError(res, 500, error.message);
+        sendError(res, 500, 'Could not save global settings.');
         return true;
       }
     }
@@ -105,7 +122,7 @@ export function createConfigRouter({ configService }) {
         return true;
       } catch (error) {
         output.debug('Error validating config:', { error: error.message });
-        sendError(res, 500, error.message);
+        sendError(res, 500, 'Could not validate settings.');
         return true;
       }
     }

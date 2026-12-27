@@ -1,5 +1,13 @@
 import { CONFIG_DEFAULTS } from './config-defaults.js';
 
+let reservedConfigKeys = new Set(['__proto__', 'constructor', 'prototype']);
+
+export function configEntries(value) {
+  return Object.entries(value ?? {}).filter(
+    ([key]) => !reservedConfigKeys.has(key)
+  );
+}
+
 function isPlainConfigObject(value) {
   return value && typeof value === 'object' && !Array.isArray(value);
 }
@@ -11,8 +19,8 @@ function cloneConfigValue(value) {
 
   if (isPlainConfigObject(value)) {
     let cloned = {};
-    for (let key of Object.keys(value)) {
-      cloned[key] = cloneConfigValue(value[key]);
+    for (let [key, entry] of configEntries(value)) {
+      cloned[key] = cloneConfigValue(entry);
     }
     return cloned;
   }
@@ -29,15 +37,15 @@ function cloneConfigValue(value) {
 export function deepMerge(target, source) {
   let output = cloneConfigValue(target);
 
-  for (let key of Object.keys(source)) {
-    if (isPlainConfigObject(source[key])) {
-      if (isPlainConfigObject(target[key])) {
-        output[key] = deepMerge(target[key], source[key]);
+  for (let [key, entry] of configEntries(source)) {
+    if (isPlainConfigObject(entry)) {
+      if (Object.hasOwn(target, key) && isPlainConfigObject(target[key])) {
+        output[key] = deepMerge(target[key], entry);
       } else {
-        output[key] = cloneConfigValue(source[key]);
+        output[key] = cloneConfigValue(entry);
       }
     } else {
-      output[key] = cloneConfigValue(source[key]);
+      output[key] = cloneConfigValue(entry);
     }
   }
 
@@ -59,7 +67,7 @@ function ensureObject(value) {
 function applyConfigLayer(config, sources, layer, sourceName) {
   let merged = deepMerge(config, layer);
 
-  for (let key of Object.keys(layer)) {
+  for (let [key] of configEntries(layer)) {
     sources[key] = sourceName;
   }
 

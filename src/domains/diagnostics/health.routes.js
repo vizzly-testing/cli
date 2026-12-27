@@ -37,6 +37,7 @@ export function createHealthRouter({
       status: 'ok',
       port,
       uptime: process.uptime(),
+      pid: process.pid,
       mode: screenshotHandler ? 'tdd' : 'upload',
       baseline: baselineInfo
         ? {

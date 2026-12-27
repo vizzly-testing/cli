@@ -1,10 +1,14 @@
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import {
   existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   realpathSync,
+  rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { createServer } from 'node:http';
@@ -97,6 +101,64 @@ function screenshotCommand(name, properties = { browser: 'chromium' }) {
 }
 
 describe('cli/tdd lifecycle', () => {
+  it('leaves linked output directories and their contents untouched', async t => {
+    let cwd = createWorkspace();
+    let separate = createWorkspace();
+    t.after(() => {
+      rmSync(cwd, { recursive: true, force: true });
+      rmSync(separate, { recursive: true, force: true });
+    });
+    mkdirSync(join(separate, 'current'));
+    let file = join(separate, 'current', 'unrelated.txt');
+    writeFileSync(file, 'keep this');
+    symlinkSync(separate, join(cwd, '.vizzly'), 'junction');
+
+    let result = await runCLI(
+      ['--no-color', 'tdd', 'run', 'node --version', '--no-open'],
+      { cwd }
+    );
+
+    assert.equal(result.code, 1);
+    assert.match(
+      result.stdout + result.stderr,
+      /artifact path contains a linked/i
+    );
+    assert.equal(readFileSync(file, 'utf8'), 'keep this');
+  });
+
+  it('cleans up an unregistered local daemon record without signaling a process', async t => {
+    let cwd = createWorkspace();
+    t.after(() => rmSync(cwd, { recursive: true, force: true }));
+    let artifacts = join(cwd, '.vizzly');
+    mkdirSync(artifacts);
+    let child = spawn(process.execPath, ['-e', 'process.stdin.resume()'], {
+      stdio: ['pipe', 'ignore', 'ignore'],
+    });
+    let finished = once(child, 'exit');
+    t.after(async () => {
+      child.stdin.end();
+      await finished;
+    });
+    await once(child, 'spawn');
+    writeFileSync(
+      join(artifacts, 'server.json'),
+      JSON.stringify({ pid: child.pid, port: 47392 })
+    );
+    writeFileSync(
+      join(cwd, 'vizzly.config.js'),
+      [
+        "import { writeFileSync } from 'node:fs';",
+        "writeFileSync(new URL('./config-loaded', import.meta.url), 'loaded');",
+        'export default {};',
+      ].join('\n')
+    );
+    let result = await runCLI(['--json', 'tdd', 'stop'], { cwd });
+    assert.equal(existsSync(join(cwd, 'config-loaded')), false);
+    assert.equal(child.kill(0), true);
+    assert.equal(result.code, 0);
+    assert.equal(parseSingleJson(result.stdout).data.status, 'stale');
+    assert.equal(existsSync(join(artifacts, 'server.json')), false);
+  });
   it('rejects baseline downloads without an API token', async () => {
     let result = await runCLI(
       [

@@ -127,6 +127,16 @@ describe('screenshot-server', () => {
       server = await startScreenshotServer();
     });
 
+    it('rejects oversized options before capturing a screenshot', async () => {
+      let response = await fetch(`http://127.0.0.1:${server.port}/screenshot`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: 'a'.repeat(1024 * 1024) }),
+      });
+
+      assert.strictEqual(response.status, 413);
+    });
+
     it('returns 400 when name is missing', async () => {
       let response = await fetch(`http://127.0.0.1:${server.port}/screenshot`, {
         method: 'POST',
@@ -156,18 +166,34 @@ describe('screenshot-server', () => {
       );
     });
 
-    it('handles CORS preflight', async () => {
+    it('allows browser captures from the test page origin only', async () => {
+      await stopScreenshotServer(server);
+      let testOrigin = 'http://localhost:7357';
+      server = await startScreenshotServer({ testOrigin });
       let response = await fetch(`http://127.0.0.1:${server.port}/screenshot`, {
         method: 'OPTIONS',
+        headers: { origin: testOrigin },
       });
 
       assert.strictEqual(response.status, 204);
       assert.strictEqual(
         response.headers.get('Access-Control-Allow-Origin'),
-        '*'
+        testOrigin
       );
       assert.ok(
         response.headers.get('Access-Control-Allow-Methods').includes('POST')
+      );
+      let unrelated = await fetch(
+        `http://127.0.0.1:${server.port}/screenshot`,
+        {
+          method: 'POST',
+          headers: { origin: 'https://unrelated.example' },
+        }
+      );
+      assert.strictEqual(unrelated.status, 403);
+      assert.strictEqual(
+        unrelated.headers.get('Access-Control-Allow-Origin'),
+        null
       );
     });
 

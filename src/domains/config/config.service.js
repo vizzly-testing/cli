@@ -1,14 +1,14 @@
-import { existsSync } from 'node:fs';
-import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { cosmiconfigSync } from 'cosmiconfig';
+import { applyChanges } from '../../shared/file-changes.js';
+import { readOptionalFile } from '../../shared/files.js';
 import {
+  getGlobalConfigPath,
   loadGlobalConfig,
   saveGlobalConfig,
 } from '../../shared/global-config.js';
-import * as output from '../../shared/output.js';
 import { VizzlyError } from '../../shared/vizzly-error.js';
 import {
+  configEntries,
   deepMerge,
   extractCosmiconfigResult,
   extractEnvOverrides,
@@ -20,8 +20,14 @@ import {
   buildProjectConfigResult,
   getConfigFormat,
   serializeConfig,
+  serializeToJson,
 } from './config.serializers.js';
 import { CONFIG_DEFAULTS } from './config-defaults.js';
+import { createConfigExplorer, discoverConfig } from './config-discovery.js';
+
+function isWritableProjectFormat(format) {
+  return format === 'json' || format === 'package';
+}
 
 /**
  * Config Operations - Configuration operations with dependency injection
@@ -40,7 +46,7 @@ import { CONFIG_DEFAULTS } from './config-defaults.js';
  *
  * Provides read/write access to:
  * - Merged config (read-only combination of all sources)
- * - Project config (vizzly.config.js in working directory)
+ * - Project config in the working directory (JSON for dashboard writes)
  * - Global config (~/.vizzly/config.json)
  */
 
@@ -48,22 +54,11 @@ import { CONFIG_DEFAULTS } from './config-defaults.js';
  * Create a config service instance
  * @param {Object} options
  * @param {string} options.workingDir - Working directory for project config
+ * @param {string} [options.configPath] - Explicit project config for the TDD session
  * @returns {Object} Config service with getConfig, updateConfig, validateConfig methods
  */
-export function createConfigService({ workingDir }) {
-  let projectConfigPath = null;
-  let projectConfigFormat = 'js'; // 'js' or 'json'
-
-  // Find project config file
-  let explorer = cosmiconfigSync('vizzly');
-  let searchResult = explorer.search(workingDir);
-
-  if (searchResult?.filepath) {
-    projectConfigPath = searchResult.filepath;
-    projectConfigFormat = searchResult.filepath.endsWith('.json')
-      ? 'json'
-      : 'js';
-  }
+export function createConfigService({ workingDir, configPath }) {
+  let projectSave = Promise.resolve();
 
   /**
    * Get configuration by type
@@ -95,18 +90,8 @@ export function createConfigService({ workingDir }) {
     }
 
     // Layer 2: Project config
-    if (projectConfigPath && existsSync(projectConfigPath)) {
-      try {
-        let result = explorer.load(projectConfigPath);
-        let projectConfig = result?.config?.default || result?.config || {};
-        mergeWithTracking(config, projectConfig, sources, 'project');
-      } catch (error) {
-        output.debug(
-          'config-service',
-          `Error loading project config: ${error.message}`
-        );
-      }
-    }
+    let project = await getProjectConfig();
+    mergeWithTracking(config, project.config, sources, 'project');
 
     // Layer 3: Environment variables
     if (process.env.VIZZLY_THRESHOLD) {
@@ -124,28 +109,36 @@ export function createConfigService({ workingDir }) {
       sources.server = 'env';
     }
 
-    return { config, sources };
+    return {
+      config,
+      sources,
+      projectConfigWritable: project.projectConfigWritable,
+    };
   }
 
   /**
    * Get project-level configuration only
    */
   async function getProjectConfig() {
-    if (!projectConfigPath || !existsSync(projectConfigPath)) {
-      return { config: {}, path: null };
+    let project = await discoverConfig({ cwd: workingDir, configPath });
+    if (!project.exists) {
+      return {
+        config: {},
+        path: configPath ? project.configPath : null,
+        projectConfigWritable: !configPath,
+      };
     }
 
-    try {
-      let result = explorer.load(projectConfigPath);
-      let config = result?.config?.default || result?.config || {};
-      return { config, path: projectConfigPath };
-    } catch (error) {
-      output.debug(
-        'config-service',
-        `Error loading project config: ${error.message}`
-      );
-      return { config: {}, path: projectConfigPath, error: error.message };
+    let config = project.parsedConfig;
+    if (!['package', 'json', 'yaml'].includes(project.format)) {
+      let result = createConfigExplorer().load(project.configPath);
+      config = extractCosmiconfigResult(result).config;
     }
+    return {
+      config: config ?? {},
+      path: project.configPath,
+      projectConfigWritable: isWritableProjectFormat(project.format),
+    };
   }
 
   /**
@@ -155,10 +148,7 @@ export function createConfigService({ workingDir }) {
     let globalConfig = await loadGlobalConfig();
     return {
       config: globalConfig.settings || {},
-      path: join(
-        process.env.VIZZLY_HOME || join(process.env.HOME || '', '.vizzly'),
-        'config.json'
-      ),
+      path: getGlobalConfigPath(),
     };
   }
 
@@ -170,7 +160,9 @@ export function createConfigService({ workingDir }) {
    */
   async function updateConfig(type, updates) {
     if (type === 'project') {
-      return updateProjectConfig(updates);
+      let save = projectSave.then(() => updateProjectConfig(updates));
+      projectSave = save.catch(() => {});
+      return save;
     } else if (type === 'global') {
       return updateGlobalConfig(updates);
     }
@@ -178,45 +170,42 @@ export function createConfigService({ workingDir }) {
   }
 
   /**
-   * Update project configuration (vizzly.config.js)
+   * Edit data files without loading an executable config or flattening its values.
    */
   async function updateProjectConfig(updates) {
-    // If no project config exists, create one
-    if (!projectConfigPath) {
-      projectConfigPath = join(workingDir, 'vizzly.config.js');
-      projectConfigFormat = 'js';
+    let project = await discoverConfig({ cwd: workingDir, configPath });
+    if (configPath && !project.exists) {
+      throw new VizzlyError(
+        'The project config changed before settings could be saved.',
+        'PROJECT_CONFIG_CHANGED'
+      );
+    }
+    if (project.exists && !isWritableProjectFormat(project.format)) {
+      throw new VizzlyError(
+        'Edit the project config file directly to change these settings.',
+        'PROJECT_CONFIG_READ_ONLY'
+      );
     }
 
-    // Read existing config
-    let existingConfig = {};
-    if (existsSync(projectConfigPath)) {
-      try {
-        let result = explorer.load(projectConfigPath);
-        existingConfig = result?.config?.default || result?.config || {};
-      } catch {
-        // Start fresh if corrupted
-      }
+    let path = project.exists
+      ? project.configPath
+      : join(workingDir, '.vizzlyrc.json');
+    let source = project.exists ? project.source : await readOptionalFile(path);
+    if (!project.exists && !['', 'null'].includes(source?.trim() ?? '')) {
+      throw new VizzlyError(
+        'The project config changed before settings could be saved.',
+        'PROJECT_CONFIG_CHANGED'
+      );
     }
-
-    // Merge updates
-    let newConfig = mergeDeep(existingConfig, updates);
-
-    // Write based on format
-    if (projectConfigFormat === 'json') {
-      await writeFile(projectConfigPath, JSON.stringify(newConfig, null, 2));
-    } else {
-      // Write as ES module
-      let content = `import { defineConfig } from '@vizzly-testing/cli/config';
-
-export default defineConfig(${JSON.stringify(newConfig, null, 2)});
-`;
-      await writeFile(projectConfigPath, content);
-    }
-
-    // Clear cosmiconfig cache so next read gets fresh data
-    explorer.clearCaches();
-
-    return { success: true, path: projectConfigPath };
+    let config = deepMerge(project.parsedConfig ?? {}, updates);
+    let data =
+      project.format === 'package'
+        ? { ...project.packageConfig, vizzly: config }
+        : config;
+    await applyChanges([
+      { path, before: source, after: serializeToJson(data) },
+    ]);
+    return { success: true, path };
   }
 
   /**
@@ -229,7 +218,7 @@ export default defineConfig(${JSON.stringify(newConfig, null, 2)});
       globalConfig.settings = {};
     }
 
-    globalConfig.settings = mergeDeep(globalConfig.settings, updates);
+    globalConfig.settings = deepMerge(globalConfig.settings, updates);
     await saveGlobalConfig(globalConfig);
 
     return { success: true };
@@ -306,29 +295,6 @@ export default defineConfig(${JSON.stringify(newConfig, null, 2)});
   };
 }
 
-/**
- * Deep merge two objects
- */
-function mergeDeep(target, source) {
-  let result = cloneConfigValue(target);
-
-  for (let key in source) {
-    if (
-      source[key] &&
-      typeof source[key] === 'object' &&
-      !Array.isArray(source[key])
-    ) {
-      result[key] = mergeDeep(result[key] || {}, source[key]);
-    } else if (Array.isArray(source[key])) {
-      result[key] = [...source[key]];
-    } else {
-      result[key] = source[key];
-    }
-  }
-
-  return result;
-}
-
 function cloneConfigValue(value) {
   if (Array.isArray(value)) {
     return value.map(cloneConfigValue);
@@ -336,8 +302,8 @@ function cloneConfigValue(value) {
 
   if (value && typeof value === 'object') {
     let clone = {};
-    for (let key in value) {
-      clone[key] = cloneConfigValue(value[key]);
+    for (let [key, entry] of configEntries(value)) {
+      clone[key] = cloneConfigValue(entry);
     }
     return clone;
   }
@@ -349,24 +315,19 @@ function cloneConfigValue(value) {
  * Merge config with source tracking
  */
 function mergeWithTracking(target, source, sources, sourceName, sectionName) {
-  for (let key in source) {
+  for (let [key, entry] of configEntries(source)) {
     let sourceSection = sectionName || key;
 
-    if (
-      source[key] &&
-      typeof source[key] === 'object' &&
-      !Array.isArray(source[key])
-    ) {
-      if (!target[key]) target[key] = {};
-      mergeWithTracking(
-        target[key],
-        source[key],
-        sources,
-        sourceName,
-        sourceSection
-      );
+    if (entry && typeof entry === 'object' && !Array.isArray(entry)) {
+      if (
+        !Object.hasOwn(target, key) ||
+        !target[key] ||
+        typeof target[key] !== 'object'
+      )
+        target[key] = {};
+      mergeWithTracking(target[key], entry, sources, sourceName, sourceSection);
     } else {
-      target[key] = source[key];
+      target[key] = entry;
       sources[sourceSection] = sourceName;
     }
   }

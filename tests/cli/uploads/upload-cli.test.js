@@ -1,5 +1,11 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -33,14 +39,20 @@ describe('commands/upload CLI', () => {
     assert.match(result.stderr, /API token required/);
   });
 
-  it('uploads nested PNG screenshots and finalizes the build through the CLI', async () => {
+  it('uploads nested screenshots only from the selected directory and finalizes the build', async t => {
     let workspace = mkdtempSync(join(tmpdir(), 'vizzly-cli-upload-'));
-    let screenshots = join(workspace, 'screenshots');
+    t.after(() => rmSync(workspace, { recursive: true, force: true }));
+    let screenshots = join(workspace, 'screenshots[fixture]');
     mkdirSync(screenshots);
     mkdirSync(join(screenshots, 'nested'));
     writeFileSync(join(screenshots, 'home-chrome.png'), 'png');
     writeFileSync(join(screenshots, 'nested', 'settings-firefox.png'), 'png');
     writeFileSync(join(screenshots, 'nested', 'notes.txt'), 'not a screenshot');
+    if (process.platform !== 'win32') {
+      let outside = join(workspace, 'outside.png');
+      writeFileSync(outside, 'outside fixture');
+      symlinkSync(outside, join(screenshots, 'linked.png'));
+    }
 
     await withUploadApiServer(async ({ apiUrl, requests }) => {
       let result = await runCLI(

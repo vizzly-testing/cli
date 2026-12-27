@@ -8,7 +8,6 @@ import {
   getDefaultConcurrency,
   validateStaticSiteConfigWithDefaults,
 } from './config-schema.js';
-import { loadInteractions } from './utils/interactions-loader.js';
 import { parseViewport } from './utils/viewport.js';
 
 /**
@@ -236,13 +235,15 @@ function matchesPagePattern(pattern, path) {
  * @param {string} buildPath - Path to static site build
  * @param {Object} cliOptions - Options from CLI
  * @param {Object} vizzlyConfig - Main Vizzly configuration object
- * @returns {Promise<Object>} Final merged configuration
+ * @param {Object} interactionsConfig - Interactions provided by the capture workflow
+ * @returns {Object} Final merged configuration
  * @throws {Error} If configuration validation fails
  */
-export async function loadConfig(
+export function resolveStaticSiteConfig(
   buildPath,
   cliOptions = {},
-  vizzlyConfig = {}
+  vizzlyConfig = {},
+  interactionsConfig = null
 ) {
   // Extract and validate staticSite config from main vizzly config
   let pluginConfig = vizzlyConfig?.staticSite || {};
@@ -250,9 +251,6 @@ export async function loadConfig(
   // Validate plugin config using Zod schema
   let validatedPluginConfig =
     validateStaticSiteConfigWithDefaults(pluginConfig);
-
-  // Load interactions from separate file if it exists
-  let interactionsConfig = await loadInteractions();
 
   let parsedCliOptions = parseCliOptions(cliOptions);
 

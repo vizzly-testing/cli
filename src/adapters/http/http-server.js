@@ -17,7 +17,7 @@ import { createScreenshotRouter } from '../../domains/screenshots/screenshot.rou
 import * as output from '../../shared/output.js';
 import { createCloudProxyRouter } from './cloud-proxy.js';
 // Middleware
-import { corsMiddleware } from './middleware/cors.js';
+import { corsMiddleware, isLoopbackHost } from './middleware/cors.js';
 import { sendError } from './middleware/response.js';
 
 export const createHttpServer = (port, screenshotHandler, services = {}) => {
@@ -56,17 +56,26 @@ export const createHttpServer = (port, screenshotHandler, services = {}) => {
   ];
 
   const handleRequest = async (req, res) => {
-    // Apply CORS middleware
-    if (corsMiddleware(req, res)) {
+    res.setHeader('Content-Type', 'application/json');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    if (
+      !isLoopbackHost(req.headers.host?.toLowerCase(), req.socket.localPort)
+    ) {
+      sendError(res, 403, 'Host is not allowed');
       return;
     }
 
-    // Set default JSON content type
-    res.setHeader('Content-Type', 'application/json');
-
-    // Parse URL
-    const parsedUrl = new URL(req.url, `http://${req.headers.host}`);
+    if (
+      !req.url.startsWith('/') ||
+      req.url.startsWith('//') ||
+      req.url.includes('\\')
+    ) {
+      sendError(res, 400, 'Invalid request path');
+      return;
+    }
+    const parsedUrl = new URL(req.url, 'http://localhost');
     const pathname = parsedUrl.pathname;
+    if (corsMiddleware(req, res, pathname)) return;
 
     // Try each router in order
     for (const router of routers) {

@@ -3,6 +3,12 @@
  * @description Utilities for detecting whether a string is a base64 image or a file path
  */
 
+let pngSignature = [137, 80, 78, 71, 13, 10, 26, 10];
+
+export function hasPngSignature(bytes) {
+  return pngSignature.every((byte, index) => byte === bytes[index]);
+}
+
 /**
  * Check if a string is valid base64 encoded data
  *

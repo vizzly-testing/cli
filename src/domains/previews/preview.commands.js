@@ -5,17 +5,11 @@
  * The build is automatically detected from session file or environment.
  */
 
-import { execFile, execFileSync } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
 import { existsSync, statSync } from 'node:fs';
-import { readdir, readFile, realpath, stat, unlink } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
-import { promisify } from 'node:util';
+import { resolve } from 'node:path';
 import { openBrowser as defaultOpenBrowser } from '../../shared/browser.js';
 import { detectBranch as defaultDetectBranch } from '../../shared/git.js';
 import * as defaultOutput from '../../shared/output.js';
-import { createWildcardMatcher } from '../../shared/patterns.js';
 import { createApiClient as defaultCreateApiClient } from '../auth/cloud-client.js';
 import { requireCredentialScope } from '../auth/credential.rules.js';
 import { resolveCredential } from '../auth/credential.service.js';
@@ -26,48 +20,10 @@ import {
   readSession as defaultReadSession,
 } from '../runs/session-store.js';
 import { uploadPreviewZip as defaultUploadPreviewZip } from './preview.service.js';
-
-let execFileAsync = promisify(execFile);
+import { createPreviewZip, scanPreviewFiles } from './preview-archive.js';
 
 // Maximum files to show in dry-run output (use --verbose for all)
 let DRY_RUN_FILE_LIMIT = 50;
-
-/**
- * Check if a command exists on the system
- * @param {string} command - Command to check
- * @returns {boolean}
- */
-function commandExists(command) {
-  try {
-    let checkCmd = process.platform === 'win32' ? 'where' : 'which';
-    execFileSync(checkCmd, [command], { stdio: 'ignore' });
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-function quotePowerShellString(value) {
-  return `'${String(value).replace(/'/g, "''")}'`;
-}
-
-/**
- * Get the appropriate zip command for the current platform
- * @returns {{ command: string, available: boolean }}
- */
-function getZipCommand() {
-  // Check for standard zip command (macOS, Linux, Windows with Git Bash)
-  if (commandExists('zip')) {
-    return { command: 'zip', available: true };
-  }
-
-  // Windows: Check for PowerShell Compress-Archive
-  if (process.platform === 'win32') {
-    return { command: 'powershell', available: true };
-  }
-
-  return { command: null, available: false };
-}
 
 // Default directories to exclude from preview uploads
 let DEFAULT_EXCLUDED_DIRS = [
@@ -120,179 +76,6 @@ let DEFAULT_EXCLUDED_FILES = [
 ];
 
 /**
- * Check if a filename matches any of the exclusion patterns
- * @param {string} filename - Filename to check
- * @param {string[]} patterns - Patterns to match against
- * @returns {boolean}
- */
-function matchesPattern(filename, patterns) {
-  for (let pattern of patterns) {
-    if (pattern.includes('*')) {
-      let matches = createWildcardMatcher(pattern, { anchored: true });
-      if (matches(filename)) return true;
-    } else {
-      if (filename === pattern) return true;
-    }
-  }
-  return false;
-}
-
-/**
- * Create a ZIP file from a directory using system commands
- * @param {string} sourceDir - Directory to zip
- * @param {string} outputPath - Path for output ZIP file
- * @param {Object} exclusions - Exclusion patterns
- * @param {string[]} exclusions.dirs - Directory names to exclude
- * @param {string[]} exclusions.files - File patterns to exclude
- * @returns {Promise<void>}
- */
-async function createZipWithSystem(sourceDir, outputPath, exclusions = {}) {
-  let { command, available } = getZipCommand();
-  let { dirs = [], files = [] } = exclusions;
-
-  if (!available) {
-    throw new Error(
-      'No zip command found. Please install zip or use PowerShell on Windows.'
-    );
-  }
-
-  if (command === 'zip') {
-    // Standard zip command - create ZIP from directory contents
-    // -r: recursive, -q: quiet, -x: exclude patterns
-    let excludeArgs = [];
-    for (let dir of dirs) {
-      excludeArgs.push('-x', `${dir}/*`);
-    }
-    for (let pattern of files) {
-      excludeArgs.push('-x', pattern);
-    }
-
-    await execFileAsync('zip', ['-r', '-q', outputPath, '.', ...excludeArgs], {
-      cwd: sourceDir,
-      maxBuffer: 1024 * 1024 * 100, // 100MB buffer
-    });
-  } else if (command === 'powershell') {
-    // Windows PowerShell - Compress-Archive doesn't support exclusions,
-    // so we create a temp directory with only the files we want
-    let safeSrcDir = quotePowerShellString(sourceDir);
-    let safeOutPath = quotePowerShellString(outputPath);
-
-    // Build exclusion filter for PowerShell
-    // We use Get-ChildItem with -Exclude and pipe to Compress-Archive
-    let excludePatterns = [...dirs, ...files]
-      .map(quotePowerShellString)
-      .join(',');
-
-    if (excludePatterns) {
-      // Use robocopy to copy files excluding patterns, then zip
-      // This is more reliable than PowerShell's native filtering
-      await execFileAsync(
-        'powershell',
-        [
-          '-Command',
-          `$src = ${safeSrcDir}; ` +
-            `$dst = ${safeOutPath}; ` +
-            `$exclude = @(${excludePatterns}); ` +
-            `$items = Get-ChildItem -Path $src -Recurse -File | Where-Object { ` +
-            `$rel = $_.FullName.Substring($src.Length + 1); ` +
-            `$dominated = $false; ` +
-            `foreach ($ex in $exclude) { if ($rel -like $ex -or $rel -like "$ex/*" -or $_.Name -like $ex) { $dominated = $true; break } }; ` +
-            `-not $dominated ` +
-            `}; ` +
-            `if ($items) { $items | Compress-Archive -DestinationPath $dst -Force }`,
-        ],
-        { maxBuffer: 1024 * 1024 * 100 }
-      );
-    } else {
-      await execFileAsync(
-        'powershell',
-        [
-          '-Command',
-          `Compress-Archive -LiteralPath ${quotePowerShellString(`${sourceDir}\\*`)} -DestinationPath ${safeOutPath} -Force`,
-        ],
-        { maxBuffer: 1024 * 1024 * 100 }
-      );
-    }
-  }
-}
-
-/**
- * Count files in a directory recursively
- * Skips symlinks to prevent path traversal attacks
- * @param {string} dir - Directory path
- * @param {Object} options - Options
- * @param {boolean} options.collectPaths - Whether to collect file paths
- * @param {string[]} options.excludedDirs - Directory names to exclude
- * @param {string[]} options.excludedFiles - File patterns to exclude
- * @returns {Promise<{ count: number, totalSize: number, files?: Array<{path: string, size: number}> }>}
- */
-async function countFiles(dir, options = {}) {
-  let {
-    collectPaths = false,
-    excludedDirs = DEFAULT_EXCLUDED_DIRS,
-    excludedFiles = DEFAULT_EXCLUDED_FILES,
-  } = options;
-
-  let count = 0;
-  let totalSize = 0;
-  let files = collectPaths ? [] : null;
-
-  // Resolve the base directory to an absolute path for traversal checks
-  let baseDir = await realpath(resolve(dir));
-
-  async function walk(currentDir) {
-    let entries = await readdir(currentDir, { withFileTypes: true });
-
-    for (let entry of entries) {
-      let fullPath = join(currentDir, entry.name);
-
-      // Skip symlinks to prevent traversal attacks
-      if (entry.isSymbolicLink()) {
-        continue;
-      }
-
-      if (entry.isDirectory()) {
-        // Skip hidden directories and excluded directories
-        if (entry.name.startsWith('.') || excludedDirs.includes(entry.name)) {
-          continue;
-        }
-
-        // Verify we're still within the base directory (prevent traversal)
-        let realSubDir = await realpath(fullPath);
-        if (!realSubDir.startsWith(baseDir)) {
-          continue;
-        }
-
-        await walk(fullPath);
-      } else if (entry.isFile()) {
-        // Skip hidden files
-        if (entry.name.startsWith('.')) {
-          continue;
-        }
-
-        // Skip excluded file patterns
-        if (matchesPattern(entry.name, excludedFiles)) {
-          continue;
-        }
-
-        count++;
-        let fileStat = await stat(fullPath);
-        totalSize += fileStat.size;
-
-        if (files) {
-          // Store relative path from base directory
-          let relativePath = fullPath.slice(baseDir.length + 1);
-          files.push({ path: relativePath, size: fileStat.size });
-        }
-      }
-    }
-  }
-
-  await walk(baseDir);
-  return { count, totalSize, files };
-}
-
-/**
  * Format bytes for display
  * @param {number} bytes - Bytes to format
  * @returns {string}
@@ -301,6 +84,13 @@ function formatBytes(bytes) {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+}
+
+function formatFilename(path) {
+  return path.replace(/\p{Cc}/gu, character => {
+    let code = character.codePointAt(0).toString(16).padStart(4, '0');
+    return `\\u${code}`;
+  });
 }
 
 /**
@@ -325,7 +115,6 @@ export async function previewCommand(
     formatSessionAge = defaultFormatSessionAge,
     detectBranch = defaultDetectBranch,
     openBrowser = defaultOpenBrowser,
-    createZipWithSystem: createZip = createZipWithSystem,
     output = defaultOutput,
     exit = code => process.exit(code),
   } = deps;
@@ -354,70 +143,69 @@ export async function previewCommand(
       return { success: false, reason: 'not-a-directory' };
     }
 
-    // Load configuration
-    let allOptions = { ...globalOptions, ...options };
-    let config = await loadConfig(globalOptions.config, allOptions);
-
-    // Validate API token (skip for dry-run)
-    if (!options.dryRun && !config.apiKey && !config.userToken) {
-      output.error(
-        'Login or API token required. Run vizzly login, use --token, or set VIZZLY_TOKEN.'
-      );
-      exit(1);
-      return { success: false, reason: 'no-api-key' };
-    }
-
-    // Resolve build ID
     let buildId = options.build;
-    let buildSource = 'flag';
-
-    if (!buildId) {
-      // Try to read from session
-      let currentBranch = await detectBranch();
-      let session = readSession({ currentBranch });
-
-      if (session?.buildId && !session.expired) {
-        if (session.branchMismatch) {
-          output.warn(
-            `Session build is from different branch (${session.branch})`
-          );
-          output.hint(
-            `Use --build to specify a build ID, or run tests on this branch first.`
-          );
-          exit(1);
-          return { success: false, reason: 'branch-mismatch' };
-        }
-
-        buildId = session.buildId;
-        buildSource = session.source;
-
-        if (globalOptions.verbose) {
-          output.info(
-            `Using build ${buildId} from ${buildSource} (${formatSessionAge(session.age)})`
-          );
-        }
-      }
-    }
-
-    if (!buildId) {
-      output.error('No build found');
-      output.blank();
-      output.print('  Run visual tests first, then upload your preview:');
-      output.blank();
-      output.print('    vizzly run "pnpm test"');
-      output.print('    vizzly preview ./dist');
-      output.blank();
-      output.print('  Or specify a build explicitly:');
-      output.blank();
-      output.print('    vizzly preview ./dist --build <build-id>');
-      output.blank();
-      exit(1);
-      return { success: false, reason: 'no-build' };
-    }
-
-    // Create API client for non-dry-run operations (reused for visibility check and upload)
     let client;
     if (!options.dryRun) {
+      // Load configuration
+      let allOptions = { ...globalOptions, ...options };
+      let config = await loadConfig(globalOptions.config, allOptions);
+
+      // Validate API token
+      if (!config.apiKey && !config.userToken) {
+        output.error(
+          'Login or API token required. Run vizzly login, use --token, or set VIZZLY_TOKEN.'
+        );
+        exit(1);
+        return { success: false, reason: 'no-api-key' };
+      }
+
+      // Resolve build ID
+      let buildSource = 'flag';
+
+      if (!buildId) {
+        // Try to read from session
+        let currentBranch = await detectBranch();
+        let session = readSession({ currentBranch });
+
+        if (session?.buildId && !session.expired) {
+          if (session.branchMismatch) {
+            output.warn(
+              `Session build is from different branch (${session.branch})`
+            );
+            output.hint(
+              `Use --build to specify a build ID, or run tests on this branch first.`
+            );
+            exit(1);
+            return { success: false, reason: 'branch-mismatch' };
+          }
+
+          buildId = session.buildId;
+          buildSource = session.source;
+
+          if (globalOptions.verbose) {
+            output.info(
+              `Using build ${buildId} from ${buildSource} (${formatSessionAge(session.age)})`
+            );
+          }
+        }
+      }
+
+      if (!buildId) {
+        output.error('No build found');
+        output.blank();
+        output.print('  Run visual tests first, then upload your preview:');
+        output.blank();
+        output.print('    vizzly run "pnpm test"');
+        output.print('    vizzly preview ./dist');
+        output.blank();
+        output.print('  Or specify a build explicitly:');
+        output.blank();
+        output.print('    vizzly preview ./dist --build <build-id>');
+        output.blank();
+        exit(1);
+        return { success: false, reason: 'no-build' };
+      }
+
       let credential = resolveCredential(config, { command: 'preview' });
       client = createApiClient({
         baseUrl: config.apiUrl,
@@ -477,18 +265,6 @@ export async function previewCommand(
       }
     }
 
-    // Check for zip command availability (skip for dry-run)
-    if (!options.dryRun) {
-      let zipInfo = getZipCommand();
-      if (!zipInfo.available) {
-        output.error(
-          'No zip command found. Please install zip (macOS/Linux) or ensure PowerShell is available (Windows).'
-        );
-        exit(1);
-        return { success: false, reason: 'no-zip-command' };
-      }
-    }
-
     // Build exclusion lists from defaults and user options
     let excludedDirs = [...DEFAULT_EXCLUDED_DIRS];
     let excludedFiles = [...DEFAULT_EXCLUDED_FILES];
@@ -523,19 +299,15 @@ export async function previewCommand(
       }
     }
 
-    let exclusions = { dirs: excludedDirs, files: excludedFiles };
-
-    // Count files and calculate size
     output.startSpinner('Scanning files...');
-    let {
-      count: fileCount,
-      totalSize,
-      files,
-    } = await countFiles(uploadPath, {
-      collectPaths: options.dryRun,
-      excludedDirs,
-      excludedFiles,
-    });
+    let { files: selectedFiles, totalSize } = await scanPreviewFiles(
+      uploadPath,
+      {
+        excludedDirs,
+        excludedFiles,
+      }
+    );
+    let fileCount = selectedFiles.length;
 
     if (fileCount === 0) {
       output.stopSpinner();
@@ -548,6 +320,7 @@ export async function previewCommand(
 
     // Dry run - show what would be uploaded and exit
     if (options.dryRun) {
+      let files = selectedFiles.map(({ path, size }) => ({ path, size }));
       let colors = output.getColors();
 
       if (globalOptions.json) {
@@ -558,7 +331,7 @@ export async function previewCommand(
           totalSize,
           excludedDirs,
           excludedFiles,
-          files: files.map(f => ({ path: f.path, size: f.size })),
+          files,
         });
       } else {
         output.info(
@@ -604,7 +377,7 @@ export async function previewCommand(
         output.print(`  ${colors.brand.textTertiary('Files to upload:')}`);
         for (let file of displayFiles) {
           output.print(
-            `    ${file.path} ${colors.dim(`(${formatBytes(file.size)})`)}`
+            `    ${formatFilename(file.path)} ${colors.dim(`(${formatBytes(file.size)})`)}`
           );
         }
 
@@ -621,31 +394,18 @@ export async function previewCommand(
 
     output.startSpinner(`Found ${fileCount} files (${formatBytes(totalSize)})`);
 
-    // Create ZIP using system command
     output.updateSpinner('Compressing files...');
-    // Use timestamp + random bytes for unique temp file (prevents race conditions)
-    let randomSuffix = randomBytes(8).toString('hex');
-    let zipPath = join(
-      tmpdir(),
-      `vizzly-preview-${Date.now()}-${randomSuffix}.zip`
-    );
-
     let zipBuffer;
     try {
-      await createZip(uploadPath, zipPath, exclusions);
-      zipBuffer = await readFile(zipPath);
+      zipBuffer = await createPreviewZip(selectedFiles);
     } catch (zipError) {
       output.stopSpinner();
       output.error(`Failed to create ZIP: ${zipError.message}`);
-      await unlink(zipPath).catch(() => {});
       exit(1);
       return { success: false, reason: 'zip-failed', error: zipError };
-    } finally {
-      // Always clean up temp file
-      await unlink(zipPath).catch(() => {});
     }
 
-    let compressionRatio = 1 - zipBuffer.length / totalSize;
+    let compressionRatio = totalSize ? 1 - zipBuffer.length / totalSize : 0;
     let compressionPercent = Math.round(compressionRatio * 100);
     output.updateSpinner(
       `Compressed to ${formatBytes(zipBuffer.length)} (${compressionPercent}% smaller)`

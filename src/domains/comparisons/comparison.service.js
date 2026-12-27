@@ -4,7 +4,10 @@
  * Wraps honeydiff for image comparison and builds comparison result objects.
  */
 
+import { lstatSync, mkdtempSync, renameSync, rmSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { analyze } from '@vizzly-testing/honeydiff';
+import { assertArtifactPath } from '../../shared/artifact-files.js';
 import { generateComparisonId } from '../screenshots/screenshot-identity.js';
 
 /**
@@ -16,6 +19,7 @@ import { generateComparisonId } from '../screenshots/screenshot-identity.js';
  * @param {Object} options - Comparison options
  * @param {number} options.threshold - CIEDE2000 Delta E threshold (default: 2.0)
  * @param {number} options.minClusterSize - Minimum cluster size (default: 2)
+ * @param {string} options.workingDir - Workspace that owns the inputs and diff
  * @returns {Promise<Object>} Honeydiff result
  * @throws {Error} When honeydiff binary fails (e.g., corrupt images, dimension mismatch)
  */
@@ -25,19 +29,29 @@ export async function compareImages(
   diffPath,
   options = {}
 ) {
-  let { threshold = 2.0, minClusterSize = 2 } = options;
-
-  let analysis = await analyze(
-    baselinePath,
-    currentPath,
-    {
-      threshold,
-      antialiasing: true,
-      minimumRegionPixels: minClusterSize,
-      alignHeightChanges: true,
-    },
-    { diffPath, overwrite: true }
-  );
+  let { threshold = 2.0, minClusterSize = 2, workingDir: root } = options;
+  let target = assertArtifactPath(root, diffPath);
+  let staging = mkdtempSync(join(dirname(target), '.comparison-'));
+  let diff = join(staging, 'diff.png');
+  let analysis;
+  try {
+    analysis = await analyze(
+      assertArtifactPath(root, baselinePath),
+      assertArtifactPath(root, currentPath),
+      {
+        threshold,
+        antialiasing: true,
+        minimumRegionPixels: minClusterSize,
+        alignHeightChanges: true,
+      },
+      { diffPath: diff, overwrite: true }
+    );
+    if (lstatSync(diff, { throwIfNoEntry: false })?.isFile()) {
+      renameSync(diff, assertArtifactPath(root, diffPath));
+    }
+  } finally {
+    rmSync(staging, { recursive: true, force: true });
+  }
   let comparison = analysis.comparison;
   let perception = analysis.perception;
   let changedPixels = comparison.pixels.changed.total;

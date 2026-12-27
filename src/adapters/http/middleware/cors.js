@@ -1,18 +1,37 @@
-/**
- * CORS Middleware
- * Handles cross-origin requests and preflight OPTIONS
- */
+import { sendError } from './response.js';
 
-/**
- * Apply CORS headers and handle OPTIONS preflight
- * @param {http.IncomingMessage} req
- * @param {http.ServerResponse} res
- * @returns {boolean} True if request was handled (OPTIONS), false to continue
- */
-export function corsMiddleware(req, res) {
-  res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+export function isLoopbackHost(host, port) {
+  return ['127.0.0.1', 'localhost'].some(
+    address =>
+      host === `${address}:${port}` || (port === 80 && host === address)
+  );
+}
+
+function localOrigin(req) {
+  return new URL(`http://${req.headers.host}`).origin;
+}
+
+export function corsMiddleware(req, res, pathname) {
+  let origin = req.headers.origin;
+  let fetchSite = req.headers['sec-fetch-site'];
+  let captureRoute = pathname === '/screenshot' || pathname === '/flush';
+
+  if (
+    (captureRoute && (origin || fetchSite)) ||
+    (origin
+      ? origin !== localOrigin(req)
+      : ['cross-site', 'same-site'].includes(fetchSite))
+  ) {
+    sendError(res, 403, 'Browser origin is not allowed');
+    return true;
+  }
+
+  res.setHeader('Vary', 'Origin, Sec-Fetch-Site');
+  if (origin) {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+  }
 
   if (req.method === 'OPTIONS') {
     res.statusCode = 200;

@@ -244,13 +244,24 @@ function httpPost(url, data, timeoutMs = null) {
  * @param {Object} res - HTTP response
  */
 async function handleScreenshot(req, res) {
-  let body = '';
+  let chunks = [];
+  let length = 0;
+  let maxBytes = 1024 * 1024;
 
   req.on('data', chunk => {
-    body += chunk;
+    if (length > maxBytes) return;
+    length += chunk.length;
+    if (length > maxBytes) {
+      chunks.length = 0;
+      res.writeHead(413, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'Screenshot options are too large' }));
+      return;
+    }
+    chunks.push(chunk);
   });
 
   req.on('end', async () => {
+    if (length > maxBytes) return;
     try {
       let {
         buildId,
@@ -264,7 +275,7 @@ async function handleScreenshot(req, res) {
         properties,
         viewport,
         requestTimeout,
-      } = JSON.parse(body);
+      } = JSON.parse(Buffer.concat(chunks, length).toString('utf8'));
 
       if (!name) {
         res.writeHead(400, { 'Content-Type': 'application/json' });
@@ -352,14 +363,33 @@ async function handleScreenshot(req, res) {
  * Start the screenshot HTTP server
  * @returns {Promise<Object>} Server info with port
  */
-export async function startScreenshotServer() {
+export async function startScreenshotServer({ testOrigin } = {}) {
   return new Promise((resolve, reject) => {
     let server = createServer(async (req, res) => {
-      // CORS headers for browser requests
-      res.setHeader('Access-Control-Allow-Origin', '*');
-      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-      res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
       res.setHeader('Connection', 'close'); // Prevent keep-alive hangs
+      res.setHeader('Vary', 'Origin, Sec-Fetch-Site');
+      let { host, origin } = req.headers;
+      let port = req.socket.localPort;
+      let fetchSite = req.headers['sec-fetch-site'];
+      if (
+        ![`127.0.0.1:${port}`, `localhost:${port}`].includes(
+          host?.toLowerCase()
+        ) ||
+        (origin
+          ? origin === 'null' || origin !== testOrigin
+          : ['cross-site', 'same-site'].includes(fetchSite))
+      ) {
+        res.writeHead(403, { 'Content-Type': 'application/json' });
+        res.end(
+          JSON.stringify({ error: 'Browser origin or host is not allowed' })
+        );
+        return;
+      }
+      if (origin) {
+        res.setHeader('Access-Control-Allow-Origin', origin);
+        res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+        res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+      }
 
       // Handle preflight
       if (req.method === 'OPTIONS') {

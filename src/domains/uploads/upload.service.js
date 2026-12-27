@@ -1,6 +1,8 @@
-import { readFile, stat } from 'node:fs/promises';
+import { realpath, stat } from 'node:fs/promises';
+import { relative } from 'node:path';
 import { glob } from 'glob';
 import { buildEndpointWithParams } from '../../shared/cloud-protocol.js';
+import { readContainedFile } from '../../shared/files.js';
 import { getDefaultBranch } from '../../shared/git.js';
 import * as output from '../../shared/output.js';
 import {
@@ -77,7 +79,6 @@ export function createUploader(
     createBuild,
     getDefaultBranch,
     glob,
-    readFile,
     stat,
     checkShas,
     createError: (message, code, context) => {
@@ -163,8 +164,8 @@ function delay(ms, signal) {
  */
 export async function findScreenshots({ directory, deps }) {
   let { glob } = deps;
-  let pattern = buildScreenshotPattern(directory);
-  return glob(pattern, { absolute: true });
+  let pattern = buildScreenshotPattern();
+  return glob(pattern, { cwd: directory, absolute: true, nodir: true });
 }
 
 /**
@@ -189,8 +190,7 @@ export async function processFiles({ files, signal, onProgress, deps }) {
     }
 
     let buffer = await readFile(filePath);
-    let metadata = buildFileMetadata(filePath, buffer);
-    results.push(metadata);
+    if (buffer) results.push(buildFileMetadata(filePath, buffer));
     count++;
 
     if (count % 10 === 0 || count === files.length) {
@@ -419,7 +419,6 @@ export async function upload({
     createBuild,
     getDefaultBranch,
     glob,
-    readFile,
     stat,
     checkShas,
     createError,
@@ -445,7 +444,8 @@ export async function upload({
       throw createValidationError(dirValidation.error);
     }
 
-    let stats = await stat(screenshotsDir);
+    let screenshotRoot = await realpath(screenshotsDir);
+    let stats = await stat(screenshotRoot);
     let statsValidation = validateDirectoryStats(stats, screenshotsDir);
     if (!statsValidation.valid) {
       throw createValidationError(statsValidation.error);
@@ -453,7 +453,7 @@ export async function upload({
 
     // Find screenshots
     let files = await findScreenshots({
-      directory: screenshotsDir,
+      directory: screenshotRoot,
       deps: { glob },
     });
     let filesValidation = validateFilesFound(files, screenshotsDir);
@@ -469,8 +469,18 @@ export async function upload({
       signal,
       onProgress: current =>
         onProgress(buildProcessingProgress(current, files.length)),
-      deps: { readFile, createError },
+      deps: {
+        readFile: path =>
+          readContainedFile(screenshotRoot, relative(screenshotRoot, path), {
+            requireCanonicalRoot: true,
+          }),
+        createError,
+      },
     });
+    let selectedFiles = validateFilesFound(fileMetadata, screenshotsDir);
+    if (!selectedFiles.valid) {
+      throw createUploadError(selectedFiles.error, selectedFiles.context);
+    }
 
     // Create build
     let defaultBranch = await getDefaultBranch();
@@ -497,7 +507,11 @@ export async function upload({
     }
 
     onProgress(
-      buildDeduplicationProgress(toUpload.length, existing.length, files.length)
+      buildDeduplicationProgress(
+        toUpload.length,
+        existing.length,
+        fileMetadata.length
+      )
     );
 
     // Upload files
@@ -521,7 +535,7 @@ export async function upload({
     return buildUploadResult({
       buildId: result.buildId,
       url: result.url,
-      total: files.length,
+      total: fileMetadata.length,
       uploaded: toUpload.length,
       skipped: existing.length,
     });

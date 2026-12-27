@@ -3,26 +3,48 @@
  * Functions for extracting URLs from sitemap.xml files
  */
 
-import { existsSync } from 'node:fs';
-import { readFile } from 'node:fs/promises';
-import { basename, dirname, join, resolve, sep } from 'node:path';
+import { constants } from 'node:fs';
+import { lstat, open, realpath } from 'node:fs/promises';
+import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { XMLParser } from 'fast-xml-parser';
 
-/**
- * Check if a path is within the base directory
- * Prevents path traversal attacks
- * @param {string} targetPath - Path to validate
- * @param {string} baseDir - Base directory that should contain the target
- * @returns {boolean} True if targetPath is within baseDir
- */
-function isWithinDirectory(targetPath, baseDir) {
-  let resolvedBase = resolve(baseDir);
-  let resolvedTarget = resolve(targetPath);
+async function sitemapFileStat(buildDir, filename) {
+  let components = filename.split(sep);
+  let path = buildDir;
+  for (let directory of components.slice(0, -1)) {
+    path = join(path, directory);
+    if (!(await lstat(path)).isDirectory()) {
+      throw new Error('Sitemap parent must be a regular directory');
+    }
+  }
+  return lstat(join(path, components.at(-1)), { bigint: true });
+}
 
-  return (
-    resolvedTarget.startsWith(resolvedBase + sep) ||
-    resolvedTarget === resolvedBase
-  );
+async function readSitemapFile(buildDir, filename) {
+  let expected = await sitemapFileStat(buildDir, filename);
+  if (!expected.isFile()) throw new Error('Sitemap must be a regular file');
+  let flags =
+    constants.O_RDONLY |
+    (constants.O_NOFOLLOW ?? 0) |
+    (constants.O_NONBLOCK ?? 0);
+  let handle = await open(join(buildDir, filename), flags);
+  try {
+    let file = await handle.stat({ bigint: true });
+    let current = await sitemapFileStat(buildDir, filename);
+    if (
+      !file.isFile() ||
+      !current.isFile() ||
+      file.dev !== expected.dev ||
+      file.ino !== expected.ino ||
+      file.dev !== current.dev ||
+      file.ino !== current.ino
+    ) {
+      throw new Error('Sitemap must be a regular file');
+    }
+    return await handle.readFile('utf8');
+  } finally {
+    await handle.close();
+  }
 }
 
 /**
@@ -60,40 +82,47 @@ function safeFilenameFromUrl(url) {
  * Parse sitemap XML file and extract URLs
  * Follows sitemap index files to get all page URLs
  * @param {string} sitemapPath - Absolute path to sitemap.xml file
+ * @param {string} buildPath - Directory that must contain every sitemap
  * @returns {Promise<Array<string>>} Array of page URLs from sitemap
  */
-export async function parseSitemapFile(sitemapPath) {
+export async function parseSitemapFile(
+  sitemapPath,
+  buildPath = dirname(sitemapPath)
+) {
   try {
-    let content = await readFile(sitemapPath, 'utf-8');
+    let filename = relative(buildPath, sitemapPath);
+    if (
+      !filename ||
+      filename === '..' ||
+      filename.startsWith(`..${sep}`) ||
+      isAbsolute(filename)
+    ) {
+      throw new Error('Sitemap must be inside the build directory');
+    }
+    let buildDir = await realpath(buildPath);
+    let content = await readSitemapFile(buildDir, filename);
     let { urls, childSitemaps } = parseSitemapXML(content);
 
     // If this is a sitemap index, follow child sitemaps
     if (childSitemaps.length > 0) {
-      let baseDir = dirname(sitemapPath);
+      let baseDir = dirname(filename);
 
       for (let childUrl of childSitemaps) {
         // Safely extract filename from URL
-        let filename = safeFilenameFromUrl(childUrl);
-        if (!filename) {
+        let childFilename = safeFilenameFromUrl(childUrl);
+        if (!childFilename) {
           // Skip invalid filenames (potential path traversal)
           continue;
         }
 
-        let childPath = join(baseDir, filename);
+        let childPath = join(baseDir, childFilename);
 
-        // Verify the resolved path is still within baseDir
-        if (!isWithinDirectory(childPath, baseDir)) {
-          continue;
-        }
-
-        if (existsSync(childPath)) {
-          try {
-            let childContent = await readFile(childPath, 'utf-8');
-            let childResult = parseSitemapXML(childContent);
-            urls.push(...childResult.urls);
-          } catch {
-            // Skip unreadable child sitemaps
-          }
+        try {
+          let childContent = await readSitemapFile(buildDir, childPath);
+          let childResult = parseSitemapXML(childContent);
+          urls.push(...childResult.urls);
+        } catch {
+          // Skip unavailable child sitemaps.
         }
       }
     }
@@ -101,7 +130,8 @@ export async function parseSitemapFile(sitemapPath) {
     return urls;
   } catch (error) {
     throw new Error(
-      `Failed to read sitemap at ${sitemapPath}: ${error.message}`
+      `Failed to read sitemap at ${sitemapPath}: ${error.message}`,
+      { cause: error }
     );
   }
 }
@@ -176,21 +206,23 @@ export function urlsToRelativePaths(urls, baseUrl) {
   });
 }
 
-/**
- * Discover sitemap in build directory
- * Looks for common sitemap filenames
- * @param {string} buildDir - Build directory path
- * @returns {string|null} Path to sitemap if found, null otherwise
- */
-export function discoverSitemap(buildDir) {
-  let commonNames = ['sitemap.xml', 'sitemap_index.xml', 'sitemap-index.xml'];
-
-  for (let filename of commonNames) {
-    let sitemapPath = join(buildDir, filename);
-    if (existsSync(sitemapPath)) {
-      return sitemapPath;
+export async function discoverSitemapUrls(buildDir, configuredPath) {
+  if (isAbsolute(configuredPath)) {
+    throw new Error('Sitemap must be inside the build directory');
+  }
+  let filenames = new Set([
+    configuredPath,
+    'sitemap.xml',
+    'sitemap_index.xml',
+    'sitemap-index.xml',
+  ]);
+  for (let filename of filenames) {
+    try {
+      return await parseSitemapFile(join(buildDir, filename), buildDir);
+    } catch (error) {
+      if (!['ENOENT', 'ENOTDIR'].includes(error.cause?.code)) throw error;
     }
   }
 
-  return null;
+  return [];
 }

@@ -171,7 +171,10 @@ await run('./dist', {
 ## Troubleshooting
 
 - **No pages found:** Make sure the build finished and contains HTML or a
-  sitemap. Run `pnpm exec vizzly static-site ./dist --dry-run` to check discovery.
+  sitemap. Run `pnpm exec vizzly static-site ./dist --dry-run` to check discovery locally.
+  The planner reads JSON, YAML, and the `vizzly` field in `package.json`. If your project
+  uses executable config, pass a data file with `--config` or supply the discovery
+  options on the command line.
 - **Browser won't launch:** Run `pnpm exec playwright-core install chromium`.
   On Linux CI, add `--with-deps` to install browser dependencies too. Vizzly
   already adds the sandbox and shared-memory flags for Chromium.

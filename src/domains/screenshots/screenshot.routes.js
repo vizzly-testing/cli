@@ -10,6 +10,7 @@ import {
 } from '../../adapters/http/middleware/response.js';
 import * as output from '../../shared/output.js';
 import { normalizeScreenshotOptions } from './screenshot-options.js';
+import { maxScreenshotRequestBytes } from './screenshot-server.js';
 
 /**
  * Route local capture and flush requests to the active cloud or TDD handler.
@@ -30,8 +31,8 @@ export function createScreenshotRouter({ screenshotHandler, defaultBuildId }) {
     // Main screenshot upload endpoint
     if (pathname === '/screenshot') {
       try {
-        const body = await parseJsonBody(req);
-        const {
+        let body = await parseJsonBody(req, maxScreenshotRequestBytes);
+        let {
           buildId,
           name,
           properties,
@@ -83,6 +84,10 @@ export function createScreenshotRouter({ screenshotHandler, defaultBuildId }) {
         sendJson(res, result.statusCode, result.body);
         return true;
       } catch (error) {
+        if (error.code === 'BODY_TOO_LARGE') {
+          sendError(res, 413, error.message);
+          return true;
+        }
         output.debug('Screenshot processing error:', {
           error: error.message,
           stack: error.stack,

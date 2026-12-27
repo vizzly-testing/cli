@@ -5,8 +5,12 @@
  * These handle the local storage of baseline information.
  */
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import {
+  assertArtifactPath,
+  writeArtifactSync,
+} from '../../shared/artifact-files.js';
 
 /**
  * Load baseline metadata from disk
@@ -15,7 +19,10 @@ import { join } from 'node:path';
  * @returns {Object|null} Baseline metadata or null if not found
  */
 export function loadBaselineMetadata(baselinePath) {
-  let metadataPath = join(baselinePath, 'metadata.json');
+  let metadataPath = assertArtifactPath(
+    dirname(dirname(baselinePath)),
+    join(baselinePath, 'metadata.json')
+  );
 
   if (!existsSync(metadataPath)) {
     return null;
@@ -38,13 +45,14 @@ export function loadBaselineMetadata(baselinePath) {
  * @param {Object} metadata - Metadata object to save
  */
 export function saveBaselineMetadata(baselinePath, metadata) {
-  // Ensure directory exists
+  let root = dirname(dirname(baselinePath));
+  assertArtifactPath(root, baselinePath);
   if (!existsSync(baselinePath)) {
     mkdirSync(baselinePath, { recursive: true });
   }
 
   let metadataPath = join(baselinePath, 'metadata.json');
-  writeFileSync(metadataPath, JSON.stringify(metadata, null, 2));
+  writeArtifactSync(root, metadataPath, JSON.stringify(metadata, null, 2));
 }
 
 /**

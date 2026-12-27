@@ -159,7 +159,10 @@ export async function tddCommand(
     let configWithVerbose = { ...config, verbose: globalOptions.verbose };
 
     // Create services for dashboard tabs
-    let configService = createConfigService({ workingDir: process.cwd() });
+    let configService = createConfigService({
+      workingDir: process.cwd(),
+      configPath: globalOptions.config,
+    });
     let authService = createAuthService();
     let projectService = createProjectService();
 

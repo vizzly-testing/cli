@@ -15,6 +15,10 @@ pnpm install -D @vizzly-testing/vitest @vizzly-testing/cli vitest @vitest/browse
 pnpm exec playwright install chromium
 ```
 
+Update `@vizzly-testing/vitest` alongside `@vizzly-testing/cli` in existing
+Browser Mode projects. The plugin forwards captures through the Vitest Node
+process, and the CLI capture endpoint only accepts Node requests.
+
 Add the plugin to `vitest.config.js`:
 
 ```javascript

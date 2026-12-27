@@ -50,6 +50,16 @@ ptyTest(
       path.join(repository, 'package.json'),
       path.join(packageRoot, 'package.json')
     );
+    let manifest = JSON.parse(
+      await readFile(path.join(repository, 'package.json'), 'utf8')
+    );
+    for (let entry of manifest.files.filter(file =>
+      file.startsWith('clients/')
+    )) {
+      let destination = path.join(packageRoot, entry);
+      await mkdir(path.dirname(destination), { recursive: true });
+      await cp(path.join(repository, entry), destination);
+    }
     await symlink(
       path.join(repository, 'node_modules'),
       path.join(packageRoot, 'node_modules'),

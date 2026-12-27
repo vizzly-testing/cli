@@ -4,7 +4,8 @@
  */
 
 import assert from 'node:assert';
-import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { spawnSync } from 'node:child_process';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
@@ -74,6 +75,31 @@ describe('dry-run mode', () => {
     // Should show task count summary
     let taskMessage = logMessages.find(m => m.msg.includes('Would capture'));
     assert.ok(taskMessage, 'Should show screenshot count');
+  });
+
+  it('lists pages without evaluating the interaction file', async t => {
+    let cwd = await mkdtemp(join(tmpdir(), 'vizzly-static-site-config-'));
+    t.after(() => rm(cwd, { recursive: true, force: true }));
+    await writeFile(
+      join(cwd, 'vizzly.static-site.mjs'),
+      'throw new Error("interaction file loaded");'
+    );
+    let moduleUrl = new URL('../src/index.js', import.meta.url).href;
+    let result = spawnSync(
+      process.execPath,
+      [
+        '--input-type=module',
+        '-e',
+        `import { run } from ${JSON.stringify(moduleUrl)};
+       await run(process.argv[1], { dryRun: true }, { output: console });`,
+        testDir,
+      ],
+      { cwd, encoding: 'utf8' }
+    );
+
+    assert.strictEqual(result.status, 0, result.stderr);
+    assert.match(result.stdout, /Found 3 pages/);
+    assert.strictEqual(result.stderr, '');
   });
 
   it('shows viewport information', async () => {

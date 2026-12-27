@@ -4,6 +4,7 @@ import {
   mkdirSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -215,8 +216,19 @@ describe('services/static-report-generator', () => {
       );
     });
 
-    it('should copy image directories to report folder', async () => {
-      setupMockVizzlyDir(tempDir);
+    it('copies only regular PNG files referenced by the current report', async () => {
+      let vizzlyDir = setupMockVizzlyDir(tempDir);
+      let baseline = join(vizzlyDir, 'baselines');
+      let image = readFileSync(join(baseline, 'test.png'));
+      writeFileSync(join(baseline, 'unreferenced.png'), image);
+      writeFileSync(join(baseline, 'notes.txt'), 'fixture');
+      if (process.platform !== 'win32') {
+        let current = join(vizzlyDir, 'current', 'test.png');
+        let outside = join(tempDir, 'fixture.png');
+        writeFileSync(outside, image);
+        rmSync(current);
+        symlinkSync(outside, current);
+      }
 
       let { result } = await generateInjectedStaticReport(tempDir);
 
@@ -224,8 +236,113 @@ describe('services/static-report-generator', () => {
 
       let reportDir = join(tempDir, '.vizzly', 'report');
       assert.ok(existsSync(join(reportDir, 'images', 'baselines', 'test.png')));
-      assert.ok(existsSync(join(reportDir, 'images', 'current', 'test.png')));
       assert.ok(existsSync(join(reportDir, 'images', 'diffs', 'test.png')));
+      assert.strictEqual(
+        existsSync(join(reportDir, 'images', 'baselines', 'unreferenced.png')),
+        false
+      );
+      assert.strictEqual(
+        existsSync(join(reportDir, 'images', 'baselines', 'notes.txt')),
+        false
+      );
+      if (process.platform !== 'win32') {
+        assert.strictEqual(
+          existsSync(join(reportDir, 'images', 'current', 'test.png')),
+          false
+        );
+      }
+    });
+
+    it('replaces old exported assets and preserves files outside the images directory', async () => {
+      let vizzlyDir = setupMockVizzlyDir(tempDir);
+      let reportDir = join(vizzlyDir, 'report');
+      let oldImages = join(reportDir, 'images', 'baselines');
+      mkdirSync(oldImages, { recursive: true });
+      writeFileSync(join(oldImages, 'old-metadata.json'), '{}');
+      writeFileSync(join(reportDir, 'README.txt'), 'Review notes');
+
+      let first = await generateInjectedStaticReport(tempDir);
+      assert.strictEqual(first.result.success, true);
+      assert.ok(!existsSync(join(oldImages, 'old-metadata.json')));
+      assert.ok(existsSync(join(oldImages, 'test.png')));
+
+      writeFileSync(join(vizzlyDir, 'report-data.json'), '{"comparisons":[]}');
+      let second = await generateInjectedStaticReport(tempDir);
+      assert.strictEqual(second.result.success, true);
+      assert.ok(!existsSync(join(oldImages, 'test.png')));
+      assert.strictEqual(
+        readFileSync(join(reportDir, 'README.txt'), 'utf8'),
+        'Review notes'
+      );
+    });
+
+    it('keeps the previous images if the new HTML cannot be saved', async () => {
+      let vizzlyDir = setupMockVizzlyDir(tempDir);
+      let reportDir = join(vizzlyDir, 'report');
+      mkdirSync(join(reportDir, 'index.html'), { recursive: true });
+      let oldImages = join(reportDir, 'images');
+      mkdirSync(oldImages);
+      writeFileSync(join(oldImages, 'previous.png'), 'previous images');
+
+      let { result } = await generateInjectedStaticReport(tempDir);
+
+      assert.strictEqual(result.success, false);
+      assert.strictEqual(
+        readFileSync(join(oldImages, 'previous.png'), 'utf8'),
+        'previous images'
+      );
+    });
+
+    it('refuses a linked default output directory', async t => {
+      let vizzlyDir = setupMockVizzlyDir(tempDir);
+      let outside = createTempDir();
+      t.after(() => cleanupTempDir(outside));
+      symlinkSync(outside, join(vizzlyDir, 'report'), 'junction');
+
+      let { result } = await generateInjectedStaticReport(tempDir);
+
+      assert.strictEqual(result.success, false);
+      assert.match(result.error, /linked directory/);
+      assert.ok(!existsSync(join(outside, 'index.html')));
+    });
+
+    it('writes only local image URLs with portable, encoded paths', async t => {
+      if (!ssrBuildExists()) {
+        t.skip('SSR build required to inspect the generated HTML');
+        return;
+      }
+
+      let vizzlyDir = setupMockVizzlyDir(tempDir, {
+        reportData: {
+          comparisons: [
+            {
+              id: 'report-images',
+              name: 'Checkout',
+              status: 'failed',
+              baseline: 'https://images.example.test/baseline.png',
+              current: '/images/current\\café #1.png',
+              diff: '/images/diffs/caf%C3%A9%20%231%20100%25.png',
+            },
+          ],
+        },
+      });
+      let image = readFileSync(join(vizzlyDir, 'current', 'test.png'));
+      writeFileSync(join(vizzlyDir, 'current', 'café #1.png'), image);
+      writeFileSync(join(vizzlyDir, 'diffs', 'café #1 100%.png'), image);
+
+      let result = await generateStaticReport(tempDir, { css: '' });
+
+      assert.strictEqual(result.success, true, result.error);
+      let html = readFileSync(result.reportPath, 'utf8');
+      assert.doesNotMatch(html, /images\.example\.test/);
+      assert.ok(html.includes('./images/current/caf%C3%A9%20%231.png'));
+      assert.ok(html.includes('./images/diffs/caf%C3%A9%20%231%20100%25.png'));
+      assert.deepStrictEqual(
+        readFileSync(
+          join(dirname(result.reportPath), 'images', 'current', 'café #1.png')
+        ),
+        image
+      );
     });
 
     it('should use custom output directory when provided', async () => {

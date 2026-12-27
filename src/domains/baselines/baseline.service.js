@@ -5,8 +5,12 @@
  * of baseline storage without any network operations.
  */
 
-import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, mkdirSync, rmSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import {
+  assertArtifactPath,
+  writeArtifactSync,
+} from '../../shared/artifact-files.js';
 
 /**
  * Initialize TDD directory structure
@@ -20,11 +24,10 @@ export function initializeDirectories(workingDir) {
   let currentPath = join(vizzlyDir, 'current');
   let diffPath = join(vizzlyDir, 'diffs');
 
-  for (let dir of [baselinePath, currentPath, diffPath]) {
-    if (!existsSync(dir)) {
-      mkdirSync(dir, { recursive: true });
-    }
-  }
+  let directories = [baselinePath, currentPath, diffPath].map(dir =>
+    assertArtifactPath(workingDir, dir)
+  );
+  for (let dir of directories) mkdirSync(dir, { recursive: true });
 
   return { baselinePath, currentPath, diffPath };
 }
@@ -37,7 +40,11 @@ export function initializeDirectories(workingDir) {
 export function clearBaselineData(paths) {
   let { baselinePath, currentPath, diffPath } = paths;
 
-  for (let dir of [baselinePath, currentPath, diffPath]) {
+  let root = dirname(dirname(baselinePath));
+  let directories = [baselinePath, currentPath, diffPath].map(dir =>
+    assertArtifactPath(root, dir)
+  );
+  for (let dir of directories) {
     if (existsSync(dir)) {
       rmSync(dir, { recursive: true, force: true });
       mkdirSync(dir, { recursive: true });
@@ -53,7 +60,11 @@ export function clearBaselineData(paths) {
 export function clearRunData(paths) {
   let { currentPath, diffPath } = paths;
 
-  for (let dir of [currentPath, diffPath]) {
+  let root = dirname(dirname(currentPath));
+  let directories = [currentPath, diffPath].map(dir =>
+    assertArtifactPath(root, dir)
+  );
+  for (let dir of directories) {
     if (existsSync(dir)) {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -70,7 +81,7 @@ export function clearRunData(paths) {
  */
 export function saveBaseline(baselinePath, filename, imageBuffer) {
   let filePath = join(baselinePath, filename);
-  writeFileSync(filePath, imageBuffer);
+  writeArtifactSync(dirname(dirname(baselinePath)), filePath, imageBuffer);
 }
 
 /**
@@ -83,7 +94,7 @@ export function saveBaseline(baselinePath, filename, imageBuffer) {
  */
 export function saveCurrent(currentPath, filename, imageBuffer) {
   let filePath = join(currentPath, filename);
-  writeFileSync(filePath, imageBuffer);
+  writeArtifactSync(dirname(dirname(currentPath)), filePath, imageBuffer);
   return filePath;
 }
 
@@ -95,7 +106,11 @@ export function saveCurrent(currentPath, filename, imageBuffer) {
  * @returns {boolean}
  */
 export function baselineExists(baselinePath, filename) {
-  return existsSync(join(baselinePath, filename));
+  let path = assertArtifactPath(
+    dirname(dirname(baselinePath)),
+    join(baselinePath, filename)
+  );
+  return existsSync(path);
 }
 
 /**

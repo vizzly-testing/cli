@@ -1,7 +1,8 @@
 #!/usr/bin/env node
-import 'dotenv/config';
 import { existsSync, statSync } from 'node:fs';
 import { Option, program } from 'commander';
+import { config as loadDotEnv } from 'dotenv';
+import { configureStaticSiteCommand } from '../../../clients/static-site/src/command-options.js';
 import {
   apiCommand,
   apiSchemaCommand,
@@ -31,6 +32,7 @@ import {
   previewCommand,
   validatePreviewOptions,
 } from '../../domains/previews/preview.commands.js';
+import { staticSitePlanCommand } from '../../domains/previews/static-site-plan.commands.js';
 import { orgsCommand } from '../../domains/projects/orgs.commands.js';
 import { projectLinkCommand } from '../../domains/projects/project.commands.js';
 import { projectStatusCommand } from '../../domains/projects/project-status.commands.js';
@@ -357,6 +359,11 @@ function normalizeJsonArgv(argv, commandNames) {
   return normalizedArgv;
 }
 
+function loadEnvironmentFile() {
+  let quiet = process.env.DOTENV_QUIET ?? process.env.DOTENV_CONFIG_QUIET;
+  loadDotEnv({ quiet: quiet ?? true });
+}
+
 function findNestedCommandRequest(
   args,
   startIndex,
@@ -436,7 +443,7 @@ function findRequestedCommand(
       continue;
     }
 
-    if (valueOptions.has(arg)) {
+    if (valueOptions.has(arg) || /^-v+c$/.test(arg)) {
       i++;
       continue;
     }
@@ -579,14 +586,29 @@ async function finishUpdateNotifications() {
 }
 
 program.hook('preAction', async (_command, actionCommand) => {
-  if (actionCommand.name() === 'init') return;
+  if (
+    actionCommand.name() === 'init' ||
+    actionCommand.opts().dryRun ||
+    (actionCommand.name() === 'static-site' && staticSitePlan) ||
+    (actionCommand.parent?.name() === 'tdd' && actionCommand.name() === 'stop')
+  )
+    return;
+  updateOptions = actionCommand.optsWithGlobals();
+  if (actionCommand.name() === 'preview') {
+    loadEnvironmentFile();
+    if (!updateOptions.logLevel && !updateOptions.verbose) {
+      output.configure({
+        logLevel: process.env.VIZZLY_LOG_LEVEL,
+        resetTimer: false,
+      });
+    }
+  }
   if (
     ['run', 'upload', 'login'].includes(actionCommand.name()) ||
     (actionCommand.parent?.name() === 'tdd' && actionCommand.name() === 'start')
   ) {
     await saveUserPath().catch(() => {});
   }
-  updateOptions = actionCommand.optsWithGlobals();
   let notification = await notifyUpdates(updateOptions);
   pendingUpdateCheck = notification?.check;
   let updatedCli = notification?.updatedCli;
@@ -599,6 +621,62 @@ program.hook('preAction', async (_command, actionCommand) => {
   await exitCli(code);
 });
 program.hook('postAction', finishUpdateNotifications);
+
+// Preview owns its upload configuration. Its dry run needs only local file metadata.
+let standaloneCommands = new Set(['init', 'project', 'preview']);
+let startupCommand = program.createCommand();
+for (let option of program.options) startupCommand.addOption(option);
+startupCommand.exitOverride().configureOutput({ writeErr: () => {} });
+let requestedStandaloneCommand;
+let staticSitePlan = false;
+let stopTddDaemon = false;
+try {
+  let startupArgs = normalizeJsonArgv(
+    process.argv,
+    new Set([...standaloneCommands, 'static-site', 'tdd'])
+  ).slice(2);
+  let { operands, unknown } = startupCommand.parseOptions(startupArgs);
+  requestedStandaloneCommand = operands[0];
+  stopTddDaemon = operands[0] === 'tdd' && operands[1] === 'stop';
+  if (
+    !requestedStandaloneCommand &&
+    unknown.some(arg => arg.startsWith('-') && !['-h', '--help'].includes(arg))
+  ) {
+    requestedStandaloneCommand = null;
+  }
+  if (
+    requestedStandaloneCommand !== 'static-site' &&
+    unknown.includes('--dry-run') &&
+    startupArgs.includes('static-site')
+  ) {
+    // An invalid global option can hide or consume the command token.
+    requestedStandaloneCommand = null;
+  }
+  if (requestedStandaloneCommand === 'static-site') {
+    let probe = configureStaticSiteCommand(
+      program.createCommand('static-site')
+    );
+    probe.exitOverride().configureOutput({ writeErr: () => {} });
+    try {
+      probe.parseOptions(unknown);
+      staticSitePlan = Boolean(probe.opts().dryRun);
+    } catch {
+      // Report invalid arguments without initializing plugins or credentials.
+      staticSitePlan = true;
+    }
+  }
+} catch {
+  // Let the main parser report malformed startup options without loading project code.
+  requestedStandaloneCommand = null;
+}
+if (
+  requestedStandaloneCommand !== null &&
+  requestedStandaloneCommand !== 'preview' &&
+  !staticSitePlan &&
+  !stopTddDaemon
+) {
+  loadEnvironmentFile();
+}
 
 // Load plugins before defining commands
 // We need to manually parse to get the config option early
@@ -621,12 +699,28 @@ output.configure({
   json: jsonArg,
 });
 
-let setupCommand = findRequestedCommand(
-  process.argv,
-  new Set(['init', 'project'])
-)?.name;
-let needsRuntimeBootstrap = !['init', 'project'].includes(setupCommand);
-if (needsRuntimeBootstrap) {
+if (staticSitePlan) {
+  configureStaticSiteCommand(program.command('static-site')).action(
+    async (path, options) => {
+      try {
+        if (!options.dryRun)
+          throw new Error('Static-site planning requires --dry-run.');
+        await staticSitePlanCommand(
+          path,
+          { ...getGlobalOptions(), ...options },
+          output
+        );
+      } catch (error) {
+        output.error(error.message);
+        process.exitCode = 1;
+      }
+    }
+  );
+} else if (
+  requestedStandaloneCommand !== null &&
+  !standaloneCommands.has(requestedStandaloneCommand) &&
+  !stopTddDaemon
+) {
   let config = await loadConfig(configPath, { token: tokenArg });
   let services = createServices(config);
   let pluginServices = createPluginServices(services);
@@ -1436,7 +1530,10 @@ program
   .option('-b, --build <id>', 'Build ID to attach preview to')
   .option('--base <path>', 'Override auto-detected base path')
   .option('--open', 'Open preview URL in browser after upload')
-  .option('--dry-run', 'Show what would be uploaded without uploading')
+  .option(
+    '--dry-run',
+    'List files locally without uploading or needing a build'
+  )
   .option(
     '--public-link',
     'Acknowledge that preview URL grants access to anyone with the link (required for private projects)'

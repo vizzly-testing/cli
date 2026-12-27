@@ -5,18 +5,13 @@
  * The report is pre-rendered HTML with inlined CSS - no JavaScript required.
  */
 
-import {
-  copyFileSync,
-  existsSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  statSync,
-  writeFileSync,
-} from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, readFileSync, renameSync } from 'node:fs';
+import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { getPackageRoot } from '../../shared/package-info.js';
+import { reportImageUrl } from './report.serializers.js';
+import { readReportImage, storedReportImagePath } from './report-images.js';
 import { createReportStore } from './report-store.js';
 
 /**
@@ -47,64 +42,94 @@ function getSSRModulePath() {
   );
 }
 
-/**
- * Recursively copy a directory
- */
-function copyDirectory(src, dest) {
-  if (!existsSync(src)) return;
+async function reportOutputRoot(workingDir, outputDir) {
+  if (outputDir) {
+    await mkdir(outputDir, { recursive: true });
+    return realpath(outputDir);
+  }
 
-  mkdirSync(dest, { recursive: true });
-
-  let entries = readdirSync(src);
-  for (let entry of entries) {
-    let srcPath = join(src, entry);
-    let destPath = join(dest, entry);
-    let stat = statSync(srcPath);
-
-    if (stat.isDirectory()) {
-      copyDirectory(srcPath, destPath);
-    } else {
-      copyFileSync(srcPath, destPath);
+  let directory = await realpath(workingDir);
+  for (let name of ['.vizzly', 'report']) {
+    directory = join(directory, name);
+    await mkdir(directory).catch(error => {
+      if (error.code !== 'EEXIST') throw error;
+    });
+    if ((await realpath(directory)) !== directory) {
+      throw new Error('Report output contains a linked directory');
     }
   }
+  return directory;
 }
 
 /**
  * Transform image URLs from server paths to relative file paths
  * /images/baselines/foo.png -> ./images/baselines/foo.png
  */
-function transformImageUrls(reportData) {
+async function transformImageUrls(reportData, exportImage) {
   let transformed = JSON.parse(JSON.stringify(reportData));
 
-  function transformUrl(url) {
-    if (!url || typeof url !== 'string') return url;
-    if (url.startsWith('/images/')) {
-      return `.${url}`;
-    }
-    return url;
+  async function transformUrl(url) {
+    let segments = storedReportImagePath(url);
+    return segments && (await exportImage(segments))
+      ? `.${reportImageUrl(segments)}`
+      : null;
   }
 
-  function transformComparison(comparison) {
+  async function transformComparison(comparison) {
     return {
       ...comparison,
-      baseline: transformUrl(comparison.baseline),
-      current: transformUrl(comparison.current),
-      diff: transformUrl(comparison.diff),
+      baseline: await transformUrl(comparison.baseline),
+      current: await transformUrl(comparison.current),
+      diff: await transformUrl(comparison.diff),
     };
   }
 
-  if (transformed.comparisons) {
-    transformed.comparisons = transformed.comparisons.map(transformComparison);
+  async function transformComparisons(comparisons) {
+    let result = [];
+    for (let comparison of comparisons)
+      result.push(await transformComparison(comparison));
+    return result;
   }
 
-  if (transformed.groups) {
-    transformed.groups = transformed.groups.map(group => ({
-      ...group,
-      comparisons: group.comparisons?.map(transformComparison) || [],
-    }));
+  if (transformed.comparisons) {
+    transformed.comparisons = await transformComparisons(
+      transformed.comparisons
+    );
+  }
+  for (let group of transformed.groups || []) {
+    group.comparisons = await transformComparisons(group.comparisons || []);
   }
 
   return transformed;
+}
+
+// Publish the new set of images together so an older export cannot leave files
+// behind. Keep the previous set available until the new HTML is in place.
+function publishReport(outputRoot, stagingDirectory) {
+  let destination = join(outputRoot, 'images');
+  let previous = join(stagingDirectory, 'previous-images');
+  let staged = join(stagingDirectory, 'images');
+  let hadPreviousImages = false;
+  try {
+    renameSync(destination, previous);
+    hadPreviousImages = true;
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+  }
+
+  let publishedImages = false;
+  try {
+    renameSync(staged, destination);
+    publishedImages = true;
+    renameSync(
+      join(stagingDirectory, 'index.html'),
+      join(outputRoot, 'index.html')
+    );
+  } catch (error) {
+    if (publishedImages) renameSync(destination, staged);
+    if (hadPreviousImages) renameSync(previous, destination);
+    throw error;
+  }
 }
 
 /**
@@ -145,7 +170,7 @@ export async function loadStaticReportRenderer(
  */
 export async function generateStaticReport(workingDir, options = {}) {
   let outputDir = options.outputDir || join(workingDir, '.vizzly', 'report');
-  let vizzlyDir = join(workingDir, '.vizzly');
+  let temporaryDirectory;
 
   try {
     let reports = createReportStore(workingDir);
@@ -160,32 +185,39 @@ export async function generateStaticReport(workingDir, options = {}) {
     let baseline = reports.readBaselineMetadata();
     if (baseline !== null) reportData.baseline = baseline;
 
-    // Transform image URLs to relative paths
-    let transformedData = transformImageUrls(reportData);
-
     let renderStaticReport =
       options.renderStaticReport || (await loadStaticReportRenderer());
-    let renderedContent = renderStaticReport(transformedData);
 
     let css =
       options.css ??
       readFileSync(join(getReporterDistPath(), 'reporter-bundle.css'), 'utf8');
 
-    // Create output directory
-    mkdirSync(outputDir, { recursive: true });
-
-    // Copy image directories
-    let imageDirs = ['baselines', 'current', 'diffs'];
-    for (let dir of imageDirs) {
-      let srcDir = join(vizzlyDir, dir);
-      let destDir = join(outputDir, 'images', dir);
-      copyDirectory(srcDir, destDir);
-    }
+    let outputRoot = await reportOutputRoot(workingDir, options.outputDir);
+    temporaryDirectory = await mkdtemp(join(outputRoot, '.report-'));
+    let imagesDirectory = join(temporaryDirectory, 'images');
+    await mkdir(imagesDirectory);
+    let exported = new Map();
+    let transformedData = await transformImageUrls(
+      reportData,
+      async segments => {
+        let key = segments.join('/');
+        if (exported.has(key)) return exported.get(key);
+        let data = await readReportImage(workingDir, segments);
+        if (data) {
+          let destination = join(imagesDirectory, ...segments);
+          await mkdir(dirname(destination), { recursive: true });
+          await writeFile(destination, data);
+        }
+        exported.set(key, Boolean(data));
+        return Boolean(data);
+      }
+    );
 
     // Generate and write HTML
-    let html = generateHtml(renderedContent, css);
+    let html = generateHtml(renderStaticReport(transformedData), css);
     let htmlPath = join(outputDir, 'index.html');
-    writeFileSync(htmlPath, html, 'utf8');
+    await writeFile(join(temporaryDirectory, 'index.html'), html, 'utf8');
+    publishReport(outputRoot, temporaryDirectory);
 
     return {
       success: true,
@@ -197,6 +229,9 @@ export async function generateStaticReport(workingDir, options = {}) {
       reportPath: null,
       error: error.message,
     };
+  } finally {
+    if (temporaryDirectory)
+      await rm(temporaryDirectory, { recursive: true, force: true });
   }
 }
 

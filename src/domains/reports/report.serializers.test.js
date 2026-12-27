@@ -1,4 +1,5 @@
 import assert from 'node:assert';
+import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import { convertPathToUrl, groupComparisons } from './report.serializers.js';
 
@@ -33,6 +34,16 @@ describe('convertPathToUrl', () => {
     let result = convertPathToUrl(filePath, vizzlyDir);
 
     assert.strictEqual(result, '/images/diffs/test/screenshot.png');
+  });
+
+  it('uses URL separators and encodes filesystem names as segments', () => {
+    let root = join('project', '.vizzly');
+    let image = join(root, 'current', 'café #1 100%.png');
+
+    assert.strictEqual(
+      convertPathToUrl(image, root),
+      '/images/current/caf%C3%A9%20%231%20100%25.png'
+    );
   });
 });
 

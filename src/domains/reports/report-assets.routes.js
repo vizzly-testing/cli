@@ -12,6 +12,7 @@ import {
 } from '../../adapters/http/middleware/response.js';
 import * as output from '../../shared/output.js';
 import { getPackageRoot } from '../../shared/package-info.js';
+import { readReportImage, reportImagePath } from './report-images.js';
 
 let reporterAssets = new Map([
   [
@@ -63,29 +64,21 @@ export function createAssetsRouter({ workingDir = process.cwd() } = {}) {
       return true;
     }
 
-    // Serve images from .vizzly directory
     if (pathname.startsWith('/images/')) {
-      let imagePath = pathname.replace('/images/', '');
-      let fullImagePath = join(workingDir, '.vizzly', imagePath);
-
-      if (existsSync(fullImagePath)) {
-        try {
-          let imageData = readFileSync(fullImagePath);
-          // Images are rewritten in place between TDD runs, so disable browser caching.
-          res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
-          res.setHeader('Pragma', 'no-cache');
-          res.setHeader('Expires', '0');
-          sendFile(res, imageData, 'image/png');
-          return true;
-        } catch (error) {
-          output.debug('Error serving image:', { error: error.message });
-          sendError(res, 500, 'Error loading image');
-          return true;
-        }
-      } else {
+      let imageData = await readReportImage(
+        workingDir,
+        reportImagePath(pathname)
+      );
+      if (!imageData) {
         sendNotFound(res, 'Image not found');
-        return true;
+      } else {
+        // Images are rewritten in place between TDD runs.
+        res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+        res.setHeader('Pragma', 'no-cache');
+        res.setHeader('Expires', '0');
+        sendFile(res, imageData, 'image/png');
       }
+      return true;
     }
 
     return false;

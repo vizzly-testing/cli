@@ -1,5 +1,6 @@
 import assert from 'node:assert';
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { get, request as requestHttp } from 'node:http';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import { createHttpServer } from './http-server.js';
@@ -68,14 +69,103 @@ describe('server/http-server', () => {
       assert.strictEqual(res.body.port, testPort);
     });
 
-    it('handles CORS preflight requests', async () => {
+    it('keeps the dashboard same-origin and denies browser captures', async () => {
       server = createHttpServer(testPort, null);
       await server.start();
 
-      let res = await request(server, '/health', { method: 'OPTIONS' });
+      let local = await request(server, '/health');
+      assert.strictEqual(
+        local.headers.get('Access-Control-Allow-Origin'),
+        null
+      );
 
-      assert.strictEqual(res.status, 200);
-      assert.strictEqual(res.headers.get('Access-Control-Allow-Origin'), '*');
+      let { port } = server.getServer().address();
+      let origin = `http://127.0.0.1:${port}`;
+      let dashboard = await request(server, '/health', { headers: { origin } });
+      assert.strictEqual(dashboard.status, 200);
+      assert.strictEqual(
+        dashboard.headers.get('Access-Control-Allow-Origin'),
+        origin
+      );
+
+      for (let headers of [
+        { origin },
+        { origin: 'http://localhost:51204' },
+        { 'sec-fetch-site': 'same-origin' },
+      ]) {
+        for (let method of ['OPTIONS', 'POST']) {
+          let capture = await request(server, '/screenshot', {
+            method,
+            headers,
+          });
+          assert.strictEqual(capture.status, 403);
+          assert.strictEqual(
+            capture.headers.get('Access-Control-Allow-Origin'),
+            null
+          );
+        }
+      }
+    });
+
+    it('denies untrusted browser reads and writes before routing', async () => {
+      server = createHttpServer(testPort, null);
+      await server.start();
+
+      for (let [path, method] of [
+        ['/api/config', 'GET'],
+        ['/api/auth/logout', 'POST'],
+        ['/screenshot', 'OPTIONS'],
+      ]) {
+        let denied = await request(server, path, {
+          method,
+          headers: { origin: 'https://unrelated.example' },
+        });
+        assert.strictEqual(denied.status, 403);
+        assert.strictEqual(
+          denied.headers.get('Access-Control-Allow-Origin'),
+          null
+        );
+      }
+      let embedded = await request(server, '/health', {
+        headers: { 'sec-fetch-site': 'cross-site' },
+      });
+      assert.strictEqual(embedded.status, 403);
+      let status = await new Promise((resolve, reject) => {
+        let { port } = server.getServer().address();
+        get(
+          {
+            hostname: '127.0.0.1',
+            port,
+            path: '/health',
+            headers: { host: 'unrelated.example' },
+          },
+          response => {
+            response.resume();
+            resolve(response.statusCode);
+          }
+        ).on('error', reject);
+      });
+      assert.strictEqual(status, 403);
+    });
+
+    it('rejects oversized screenshot requests before reading the body', async () => {
+      server = createHttpServer(testPort, null);
+      await server.start();
+
+      let status = await new Promise((resolve, reject) => {
+        let { port } = server.getServer().address();
+        let req = requestHttp(
+          `http://127.0.0.1:${port}/screenshot`,
+          { method: 'POST', headers: { 'content-length': 128 * 1024 * 1024 } },
+          response => {
+            response.resume();
+            resolve(response.statusCode);
+          }
+        );
+        req.on('error', reject);
+        req.end();
+      });
+      assert.strictEqual(status, 413);
     });
 
     it('returns 404 for unknown routes', async () => {

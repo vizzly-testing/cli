@@ -1,10 +1,18 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { createHttpServer } from '../../adapters/http/http-server.js';
 import { getPackageRoot } from '../../shared/package-info.js';
+import { convertPathToUrl } from './report.serializers.js';
 
 async function serveWorkspace(t) {
   let workingDir = await mkdtemp(join(tmpdir(), 'vizzly-report-assets-'));
@@ -24,11 +32,14 @@ test('report images come from the served workspace with caching disabled', async
     'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jXioAAAAASUVORK5CYII=',
     'base64'
   );
-  let directory = join(workingDir, '.vizzly', 'current');
+  let vizzlyDir = join(workingDir, '.vizzly');
+  let directory = join(vizzlyDir, 'current');
   await mkdir(directory, { recursive: true });
-  await writeFile(join(directory, 'capture.png'), image);
+  let filePath = join(directory, 'capture #1 100%.png');
+  await writeFile(filePath, image);
 
-  let response = await fetch(`${url}/images/current/capture.png`);
+  let imageUrl = `${url}${convertPathToUrl(filePath, vizzlyDir)}`;
+  let response = await fetch(imageUrl);
   assert.equal(response.status, 200);
   assert.equal(response.headers.get('content-type'), 'image/png');
   assert.equal(
@@ -43,10 +54,36 @@ test('report images come from the served workspace with caching disabled', async
   assert.equal(missing.status, 404);
   assert.equal((await missing.json()).error, 'Image not found');
 
-  let unsupported = await fetch(`${url}/images/current/capture.png`, {
+  let unsupported = await fetch(imageUrl, {
     method: 'POST',
   });
   assert.equal(unsupported.status, 404);
+});
+
+test('the image route serves PNG artifacts and omits linked files and metadata', async t => {
+  let { workingDir, url } = await serveWorkspace(t);
+  let directory = join(workingDir, '.vizzly', 'current');
+  await mkdir(directory, { recursive: true });
+  await writeFile(join(directory, 'notes.txt'), 'fixture');
+  await writeFile(join(directory, 'not-an-image.png'), 'fixture');
+  let png = await readFile(
+    join(
+      getPackageRoot(),
+      'tests/reporter/fixtures/images/screenshots/pricing-page.png'
+    )
+  );
+  await writeFile(join(workingDir, 'fixture.png'), png);
+  let names = ['notes.txt', 'not-an-image.png'];
+  if (process.platform !== 'win32') {
+    await symlink(
+      join(workingDir, 'fixture.png'),
+      join(directory, 'linked.png')
+    );
+    names.push('linked.png');
+  }
+  for (let name of names) {
+    assert.equal((await fetch(`${url}/images/current/${name}`)).status, 404);
+  }
 });
 
 let reporterDirectory = join(getPackageRoot(), 'dist', 'reporter');

@@ -8,7 +8,7 @@
  * @param {http.IncomingMessage} req
  * @returns {Promise<Object|null>} Parsed JSON body or null for non-POST
  */
-export function parseJsonBody(req) {
+export function parseJsonBody(req, maxBytes = Infinity) {
   return new Promise((resolve, reject) => {
     if (
       req.method !== 'POST' &&
@@ -19,26 +19,44 @@ export function parseJsonBody(req) {
       return;
     }
 
-    let body = '';
+    let chunks = [];
+    let length = 0;
+    let tooLarge = () =>
+      Object.assign(new Error('Request body is too large'), {
+        code: 'BODY_TOO_LARGE',
+      });
+    req.on('error', reject);
+    if (Number(req.headers?.['content-length']) > maxBytes) {
+      req.resume();
+      reject(tooLarge());
+      return;
+    }
 
     req.on('data', chunk => {
-      body += chunk.toString();
+      if (length > maxBytes) return;
+      let bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      length += bytes.length;
+      if (length > maxBytes) {
+        chunks.length = 0;
+        reject(tooLarge());
+        return;
+      }
+      chunks.push(bytes);
     });
 
     req.on('end', () => {
-      if (!body) {
+      if (length > maxBytes) return;
+      if (!length) {
         resolve({});
         return;
       }
 
       try {
-        const data = JSON.parse(body);
+        let data = JSON.parse(Buffer.concat(chunks, length).toString('utf8'));
         resolve(data);
       } catch {
         reject(new Error('Invalid JSON'));
       }
     });
-
-    req.on('error', reject);
   });
 }

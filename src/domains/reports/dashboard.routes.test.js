@@ -339,10 +339,11 @@ describe('server/routers/dashboard', () => {
         assert.ok(res.body.includes('<!DOCTYPE html>'));
       });
 
-      it('injects report data into HTML when available', async () => {
+      it('serves report labels as JSON and keeps them out of dashboard HTML', async () => {
+        let name = 'Button <primary> & secondary';
         writeFileSync(
           join(testDir, '.vizzly', 'report-data.json'),
-          JSON.stringify({ comparisons: [{ id: 'test-123' }] })
+          JSON.stringify({ comparisons: [{ id: 'test-123', name }] })
         );
 
         let handler = createDashboardRouter();
@@ -352,8 +353,13 @@ describe('server/routers/dashboard', () => {
         await handler(req, res, '/');
 
         assert.strictEqual(res.statusCode, 200);
-        assert.ok(res.body.includes('VIZZLY_REPORTER_DATA'));
-        assert.ok(res.body.includes('test-123'));
+        assert.doesNotMatch(res.body, /<script>/i);
+        assert.ok(!res.body.includes(name));
+
+        let json = createMockResponse();
+        await handler(req, json, '/api/report-data');
+        assert.strictEqual(json.statusCode, 200);
+        assert.strictEqual(json.getParsedBody().comparisons[0].name, name);
       });
 
       it('handles invalid report data JSON gracefully', async () => {

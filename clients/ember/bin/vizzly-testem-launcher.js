@@ -98,7 +98,9 @@ async function cleanup(reason = 'unknown', exitCode = 0) {
 async function main() {
   try {
     // 1. Start screenshot server first (this also discovers the TDD server and caches its config)
-    screenshotServer = await startScreenshotServer();
+    screenshotServer = await startScreenshotServer({
+      testOrigin: new URL(testUrl).origin,
+    });
     let screenshotUrl = `http://127.0.0.1:${screenshotServer.port}`;
 
     // 2. Determine failOnDiff: env var > server.json > default (false)

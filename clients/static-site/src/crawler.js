@@ -3,15 +3,10 @@
  * Functions for finding and parsing HTML pages in static site builds
  */
 
-import { existsSync } from 'node:fs';
 import { readdir } from 'node:fs/promises';
 import { join, relative, resolve, sep } from 'node:path';
 import { filterByPattern } from './utils/patterns.js';
-import {
-  discoverSitemap,
-  parseSitemapFile,
-  urlsToRelativePaths,
-} from './utils/sitemap.js';
+import { discoverSitemapUrls, urlsToRelativePaths } from './utils/sitemap.js';
 
 /**
  * Check if a path is within the base directory
@@ -131,18 +126,10 @@ function createPageFromFilePath(filePath) {
  */
 async function discoverPagesFromSitemap(buildPath, config) {
   try {
-    let sitemapPath = join(buildPath, config.pageDiscovery.sitemapPath);
-
-    // Check if custom sitemap exists, otherwise try to discover
-    if (!existsSync(sitemapPath)) {
-      sitemapPath = await discoverSitemap(buildPath);
-    }
-
-    if (!sitemapPath) {
-      return [];
-    }
-
-    let urls = await parseSitemapFile(sitemapPath);
+    let urls = await discoverSitemapUrls(
+      buildPath,
+      config.pageDiscovery.sitemapPath
+    );
 
     // Convert URLs to relative paths
     // Try to infer base URL from first entry, or just extract paths

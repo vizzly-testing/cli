@@ -7,11 +7,13 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, parse } from 'node:path';
 import { closeBrowser, launchBrowser } from './browser.js';
-import { loadConfig } from './config.js';
+import { resolveStaticSiteConfig } from './config.js';
 import { discoverPages } from './crawler.js';
+import { planStaticSite } from './dry-run.js';
 import { createTabPool } from './pool.js';
 import { startStaticServer, stopStaticServer } from './server.js';
 import { generateTasks, processAllTasks } from './tasks.js';
+import { loadInteractions } from './utils/interactions-loader.js';
 
 /**
  * Check if TDD mode is available
@@ -132,53 +134,17 @@ export async function run(buildPath, options = {}, context = {}) {
   }
 
   try {
-    // Load and merge configuration
-    let config = await loadConfig(buildPath, options, vizzlyConfig);
-
-    // Handle dry-run mode early - just discover and print pages
     if (options.dryRun) {
-      let pages = await discoverPages(config.buildPath, config);
-      output.info(
-        `🔍 Dry run: Found ${pages.length} pages in ${config.buildPath}\n`
-      );
-
-      if (pages.length === 0) {
-        output.warn('   No pages found matching your configuration.');
-        return;
-      }
-
-      // Group by source for clarity
-      let sitemapPages = pages.filter(p => p.source === 'sitemap');
-      let htmlPages = pages.filter(p => p.source === 'html');
-
-      if (sitemapPages.length > 0) {
-        output.info(`   From sitemap (${sitemapPages.length}):`);
-        for (let page of sitemapPages) {
-          output.info(`     ${page.path}`);
-        }
-      }
-
-      if (htmlPages.length > 0) {
-        output.info(`   From HTML scan (${htmlPages.length}):`);
-        for (let page of htmlPages) {
-          output.info(`     ${page.path}`);
-        }
-      }
-
-      // Show task count that would be generated
-      let taskCount = pages.length * config.viewports.length;
-      output.info('');
-      output.info(`📸 Would capture ${taskCount} screenshots:`);
-      output.info(
-        `   ${pages.length} pages × ${config.viewports.length} viewports`
-      );
-      output.info(
-        `   Viewports: ${config.viewports.map(v => `${v.name} (${v.width}×${v.height})`).join(', ')}`
-      );
-      output.info(`   Concurrency: ${config.concurrency} tabs`);
-
+      await planStaticSite(buildPath, options, vizzlyConfig, output);
       return;
     }
+
+    let config = resolveStaticSiteConfig(
+      buildPath,
+      options,
+      vizzlyConfig,
+      await loadInteractions()
+    );
 
     // Determine mode: TDD or Run
     let debug = output.debug?.bind(output) || (() => {});

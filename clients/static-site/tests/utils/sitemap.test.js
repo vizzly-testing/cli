@@ -3,17 +3,31 @@
  */
 
 import assert from 'node:assert';
-import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import {
+  discoverSitemapUrls,
   parseSitemapFile,
   parseSitemapXML,
   urlsToRelativePaths,
 } from '../../src/utils/sitemap.js';
 
 describe('sitemap', () => {
+  it('discovers the conventional sitemap when the configured file is missing', async t => {
+    let directory = await mkdtemp(join(tmpdir(), 'vizzly-sitemap-'));
+    t.after(() => rm(directory, { recursive: true, force: true }));
+    await writeFile(
+      join(directory, 'sitemap_index.xml'),
+      '<urlset><url><loc>https://example.com/conventional</loc></url></urlset>'
+    );
+
+    assert.deepStrictEqual(await discoverSitemapUrls(directory, 'custom.xml'), [
+      'https://example.com/conventional',
+    ]);
+  });
+
   describe('parseSitemapXML', () => {
     it('parses standard sitemap format', () => {
       let xml = `<?xml version="1.0" encoding="UTF-8"?>
@@ -204,6 +218,66 @@ describe('sitemap', () => {
     after(async () => {
       await rm(testDir, { recursive: true, force: true });
       await rm(secretDir, { recursive: true, force: true });
+    });
+
+    it('requires the main sitemap to be inside the build directory', async () => {
+      await assert.rejects(
+        parseSitemapFile(join(secretDir, 'secret.xml'), testDir),
+        /Sitemap must be inside the build directory/
+      );
+    });
+
+    it('accepts a nested sitemap through ordinary directories', async () => {
+      let nested = join(testDir, 'nested');
+      await mkdir(nested);
+      let sitemap = join(nested, 'sitemap.xml');
+      await writeFile(
+        sitemap,
+        '<urlset><url><loc>https://example.com/nested</loc></url></urlset>'
+      );
+
+      assert.deepStrictEqual(await parseSitemapFile(sitemap, testDir), [
+        'https://example.com/nested',
+      ]);
+    });
+
+    it('rejects a sitemap reached through a linked directory', async () => {
+      let link = join(testDir, 'alias');
+      await symlink(testDir, link, 'junction');
+
+      await assert.rejects(
+        parseSitemapFile(join(link, 'sitemap-0.xml'), testDir),
+        /Sitemap parent must be a regular directory/
+      );
+    });
+
+    it('ignores linked child sitemaps outside the build directory', async t => {
+      try {
+        await symlink(
+          join(secretDir, 'secret.xml'),
+          join(testDir, 'linked.xml'),
+          'file'
+        );
+      } catch (error) {
+        if (process.platform === 'win32' && error.code === 'EPERM') {
+          t.skip('Windows requires permission to create symbolic links');
+          return;
+        }
+        throw error;
+      }
+
+      let sitemap = join(testDir, 'linked-sitemap-index.xml');
+      await writeFile(
+        sitemap,
+        `<sitemapindex>
+        <sitemap><loc>https://example.com/linked.xml</loc></sitemap>
+        <sitemap><loc>https://example.com/sitemap-0.xml</loc></sitemap>
+      </sitemapindex>`
+      );
+
+      assert.deepStrictEqual(await parseSitemapFile(sitemap, testDir), [
+        'https://example.com/valid-page',
+      ]);
     });
 
     it('rejects path traversal in sitemap index URLs', async () => {

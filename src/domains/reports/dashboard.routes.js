@@ -66,12 +66,6 @@ export function createDashboardRouter(context) {
     }
 
     if (SPA_ROUTES.includes(pathname) || pathname.startsWith('/comparison/')) {
-      let reportData = null;
-      try {
-        reportData = reports.readSnapshot();
-      } catch (error) {
-        output.debug('Could not read report data:', { error: error.message });
-      }
       let dashboardHtml = `
 <!DOCTYPE html>
 <html>
@@ -91,10 +85,6 @@ export function createDashboardRouter(context) {
         </div>
     </div>
 
-    <script>
-        // Inject report data if available
-        ${reportData ? `window.VIZZLY_REPORTER_DATA = ${JSON.stringify(reportData)};` : ''}
-    </script>
     <script src="/reporter-bundle.js"></script>
 </body>
 </html>`;

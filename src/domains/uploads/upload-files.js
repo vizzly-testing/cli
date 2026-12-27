@@ -24,9 +24,8 @@ export function partitionFilesByExistence(fileMetadata, existingShas) {
 
 /**
  * Build glob pattern for screenshots
- * @param {string} directory - Base directory
  * @returns {string} Glob pattern
  */
-export function buildScreenshotPattern(directory) {
-  return `${directory}/**/*.png`;
+export function buildScreenshotPattern() {
+  return '**/*.png';
 }

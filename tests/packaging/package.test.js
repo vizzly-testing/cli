@@ -114,6 +114,13 @@ test('the published package supports imports, setup, capture and static reportin
     cli(['--version']).stdout,
     new RegExp(manifest.version.replaceAll('.', '\\.'))
   );
+  let staticSite = join(workspace, 'site');
+  mkdirSync(staticSite);
+  writeFileSync(join(staticSite, 'index.html'), '<h1>Preview</h1>');
+  assert.match(
+    cli(['--log-level', 'info', 'static-site', staticSite, '--dry-run']).stdout,
+    /Found 1 pages/
+  );
   cli(['init', '--quick', '--agent-skill']);
   let skillDirectory = join(directory, 'agent-skills', 'vizzly');
   let skill = readFileSync(join(skillDirectory, 'SKILL.md'), 'utf8');

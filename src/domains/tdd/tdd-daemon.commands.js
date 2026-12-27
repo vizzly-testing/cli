@@ -1,12 +1,10 @@
 import { spawn } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync, unlinkSync } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
 import {
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  unlinkSync,
-  writeFileSync,
-} from 'node:fs';
-import { basename, join } from 'node:path';
+  assertArtifactPath,
+  writeArtifactSync,
+} from '../../shared/artifact-files.js';
 import { withTimeout } from '../../shared/async-utils.js';
 import * as output from '../../shared/output.js';
 import { getServerRegistry } from './server-registry.js';
@@ -14,7 +12,6 @@ import { tddCommand } from './tdd.commands.js';
 import {
   parsePositiveInteger,
   readDaemonPidFile,
-  resolveDaemonPid,
   waitForProcessExit,
 } from './tdd-daemon-process.commands.js';
 
@@ -39,7 +36,9 @@ export function getLocalDaemonFiles(directory = process.cwd()) {
 
 export function removeFileIfExists(filePath, deps = {}) {
   let fileExists = deps.existsSync || existsSync;
-  let unlinkFile = deps.unlinkSync || unlinkSync;
+  let unlinkFile =
+    deps.unlinkSync ||
+    (path => unlinkSync(assertArtifactPath(dirname(dirname(path)), path)));
 
   if (fileExists(filePath)) {
     unlinkFile(filePath);
@@ -60,7 +59,10 @@ export function cleanupLocalDaemonFiles(directory = process.cwd(), deps = {}) {
 export function readLocalDaemonInfo(directory = process.cwd(), deps = {}) {
   let { serverFile } = getLocalDaemonFiles(directory);
   let fileExists = deps.existsSync || existsSync;
-  let readFile = deps.readFileSync || readFileSync;
+  let readFile =
+    deps.readFileSync ||
+    ((path, encoding) =>
+      readFileSync(assertArtifactPath(directory, path), encoding));
 
   if (!fileExists(serverFile)) {
     return null;
@@ -440,7 +442,9 @@ export async function tddStartCommand(
     // Ensure .vizzly directory exists
     let { vizzlyDir } = getLocalDaemonFiles();
     if (!existsSync(vizzlyDir)) {
-      mkdirSync(vizzlyDir, { recursive: true });
+      mkdirSync(assertArtifactPath(process.cwd(), vizzlyDir), {
+        recursive: true,
+      });
     }
 
     // Show header first so debug messages appear below it
@@ -511,8 +515,9 @@ export async function tddStartCommand(
         startedAt: new Date().toISOString(),
         logFile,
       });
-    } catch {
-      // Non-fatal
+    } catch (error) {
+      child.kill('SIGTERM');
+      throw new Error('Could not register the TDD daemon', { cause: error });
     }
 
     // JSON output for successful start
@@ -583,15 +588,14 @@ export async function runDaemonChild(options = {}, globalOptions = {}) {
   let { pidFile, serverFile, logFile } = getLocalDaemonFiles();
   let port = options.port || 47392;
 
-  // Configure output to write JSON logs to file (before tddCommand configures it)
-  output.configure({
-    logFile,
-    json: globalOptions.json,
-    verbose: globalOptions.verbose,
-    color: !globalOptions.noColor,
-  });
-
   try {
+    writeArtifactSync(process.cwd(), logFile, '');
+    output.configure({
+      logFile,
+      json: globalOptions.json,
+      verbose: globalOptions.verbose,
+      color: !globalOptions.noColor,
+    });
     // Use existing tddCommand but with daemon mode
     let { result, cleanup } = await tddCommand(
       null, // No test command - server only
@@ -612,7 +616,7 @@ export async function runDaemonChild(options = {}, globalOptions = {}) {
     }
 
     // Store our PID for the stop command
-    writeFileSync(pidFile, process.pid.toString());
+    writeArtifactSync(process.cwd(), pidFile, process.pid.toString());
 
     let serverInfo = {
       pid: process.pid,
@@ -621,7 +625,11 @@ export async function runDaemonChild(options = {}, globalOptions = {}) {
       failOnDiff: options.failOnDiff || false,
       logFile,
     };
-    writeFileSync(serverFile, JSON.stringify(serverInfo, null, 2));
+    writeArtifactSync(
+      process.cwd(),
+      serverFile,
+      JSON.stringify(serverInfo, null, 2)
+    );
 
     // Set up graceful shutdown
     let handleShutdown = async () => {
@@ -684,17 +692,22 @@ export async function tddStopCommand(options = {}, globalOptions = {}) {
   });
 
   let target = resolveDaemonTarget(options);
-  let pid = target.useLocalPidFile
-    ? await resolveDaemonPid({ port: target.port })
-    : null;
-
-  // Stop is intentionally file/registry-driven. Do not rediscover arbitrary
-  // processes by port here; a non-Vizzly server may be using that port.
-  if (!pid) {
-    pid = target.serverInfo?.pid || null;
-  }
+  let registered = target.registryServer;
+  let pid = parsePositiveInteger(registered?.pid);
 
   if (!pid) {
+    let { pidFile } = getLocalDaemonFiles(target.directory);
+    if (target.localInfo || (target.useLocalPidFile && existsSync(pidFile))) {
+      cleanupDaemonTarget(target);
+      let message = 'TDD server was not running; cleaned up stale files';
+      if (globalOptions.json) {
+        output.data({ status: 'stale', stopped: false, message });
+      } else {
+        output.warn(message);
+      }
+      return;
+    }
+
     // JSON output for not running
     if (globalOptions.json) {
       output.data({
@@ -710,8 +723,20 @@ export async function tddStopCommand(options = {}, globalOptions = {}) {
     return;
   }
 
+  let health = await checkServerHealth(registered.port);
+  if (
+    !health.running ||
+    health.port !== registered.port ||
+    health.pid !== pid
+  ) {
+    output.error(
+      'Could not verify the registered TDD server. No process was signaled.'
+    );
+    process.exitCode = 1;
+    return;
+  }
+
   try {
-    // Try to kill the process gracefully
     process.kill(pid, 'SIGTERM');
 
     output.startSpinner('Stopping TDD server...');
@@ -720,16 +745,17 @@ export async function tddStopCommand(options = {}, globalOptions = {}) {
 
     // Check if it's still running
     if (!exited) {
-      process.kill(pid, 'SIGKILL');
       output.stopSpinner();
-      output.debug('tdd', 'Force killed process');
+      output.error('The TDD server did not finish shutting down.');
+      process.exitCode = 1;
+      return;
     } else {
       // Process is gone, which is what we want
       output.stopSpinner();
     }
 
-    // Clean up files
-    cleanupDaemonTarget(target);
+    // Clean up the registry entry for the verified server.
+    cleanupDaemonTarget({ ...target, port: registered.port });
 
     // JSON output for successful stop
     if (globalOptions.json) {
@@ -919,12 +945,16 @@ async function isServerRunning(port = 47392) {
  */
 async function checkServerHealth(port = 47392) {
   try {
-    let response = await fetch(`http://localhost:${port}/health`);
+    let response = await fetch(`http://127.0.0.1:${port}/health`, {
+      redirect: 'error',
+      signal: AbortSignal.timeout(2000),
+    });
     let data = await response.json();
     return {
       running: response.ok,
       port: data.port,
       uptime: data.uptime,
+      pid: data.pid,
     };
   } catch {
     return { running: false };

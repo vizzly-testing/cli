@@ -3,17 +3,20 @@ import {
   mkdir,
   mkdtemp,
   readFile,
+  realpath,
   rm,
   stat,
+  symlink,
   writeFile,
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { describe, it } from 'node:test';
+import { glob } from 'glob';
 import { createUploader } from './upload.service.js';
 
 async function withScreenshots(files, testFn) {
-  let root = await mkdtemp(join(tmpdir(), 'vizzly-uploader-'));
+  let root = await realpath(await mkdtemp(join(tmpdir(), 'vizzly-uploader-')));
   let screenshotsDir = join(root, 'screenshots');
 
   try {
@@ -48,7 +51,7 @@ function createTestUploader(config = {}, deps = {}) {
         client: deps.client,
         createBuild: deps.createBuild || (async () => ({ id: 'build-123' })),
         getDefaultBranch: deps.getDefaultBranch || (async () => 'main'),
-        glob: deps.glob,
+        glob: deps.glob || glob,
         readFile,
         stat,
         checkShas: deps.checkShas || (async () => ({ existing: [] })),
@@ -66,6 +69,35 @@ function createTestUploader(config = {}, deps = {}) {
 }
 
 describe('uploader/createUploader', () => {
+  it('uploads screenshots from an explicitly chosen linked directory', async () => {
+    let image = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jXioAAAAASUVORK5CYII=',
+      'base64'
+    );
+    await withScreenshots({ 'capture.png': image }, async screenshotsDir => {
+      let linkedDir = join(dirname(screenshotsDir), 'captures');
+      await symlink(screenshotsDir, linkedDir, 'junction');
+      let uploaded = [];
+      let uploader = createTestUploader(
+        {},
+        {
+          client: {
+            async request(_path, { body }) {
+              uploaded = body.getAll('screenshots');
+              return { build: { id: 'build-123' } };
+            },
+          },
+        }
+      );
+
+      let result = await uploader.upload({ screenshotsDir: linkedDir });
+
+      assert.equal(result.stats.uploaded, 1);
+      assert.equal(uploaded[0].name, 'capture.png');
+      assert.deepEqual(Buffer.from(await uploaded[0].arrayBuffer()), image);
+    });
+  });
+
   it('uploads screenshots and reports the user-visible build result', async () => {
     await withScreenshots(
       {

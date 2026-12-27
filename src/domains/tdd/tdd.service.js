@@ -12,9 +12,12 @@ import {
   existsSync as defaultExistsSync,
   mkdirSync as defaultMkdirSync,
   readFileSync as defaultReadFileSync,
-  writeFileSync as defaultWriteFileSync,
 } from 'node:fs';
 import { compareSync } from '@vizzly-testing/honeydiff';
+import {
+  assertArtifactPath,
+  writeArtifactSync,
+} from '../../shared/artifact-files.js';
 import { colors as defaultColors } from '../../shared/colors.js';
 import { fetchWithTimeout as defaultFetchWithTimeout } from '../../shared/fetch-utils.js';
 import { getDefaultBranch as defaultGetDefaultBranch } from '../../shared/git.js';
@@ -111,8 +114,10 @@ export class TddService {
       fs: {
         existsSync: defaultExistsSync,
         mkdirSync: defaultMkdirSync,
-        readFileSync: defaultReadFileSync,
-        writeFileSync: defaultWriteFileSync,
+        readFileSync: (path, ...args) =>
+          defaultReadFileSync(assertArtifactPath(workingDir, path), ...args),
+        writeFileSync: (path, contents) =>
+          writeArtifactSync(workingDir, path, contents),
       },
       api: {
         createApiClient: defaultCreateApiClient,
@@ -750,6 +755,7 @@ export class TddService {
         {
           threshold: effectiveThreshold,
           minClusterSize: effectiveMinClusterSize,
+          workingDir: this.workingDir,
         }
       );
 

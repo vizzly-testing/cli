@@ -1,7 +1,5 @@
-import {
-  existsSync as defaultExistsSync,
-  writeFileSync as defaultWriteFileSync,
-} from 'node:fs';
+import { existsSync as defaultExistsSync } from 'node:fs';
+import { writeArtifactSync } from '../../shared/artifact-files.js';
 import { fetchWithTimeout as defaultFetchWithTimeout } from '../../shared/fetch-utils.js';
 import { safePath as defaultSafePath } from '../../shared/paths.js';
 import { NetworkError } from '../../shared/vizzly-error.js';
@@ -24,7 +22,8 @@ export async function installBaselineBuild({
 }) {
   let {
     existsSync = defaultExistsSync,
-    writeFileSync = defaultWriteFileSync,
+    writeFileSync = (path, contents) =>
+      writeArtifactSync(workingDir, path, contents),
     safePath = defaultSafePath,
     sanitizeScreenshotName = defaultSanitizeScreenshotName,
     saveBaselineMetadata = defaultSaveBaselineMetadata,

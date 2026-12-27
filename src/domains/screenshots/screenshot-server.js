@@ -4,6 +4,8 @@
  * Each operation takes its dependencies as parameters for testability.
  */
 
+import { isLoopbackHost } from '../../adapters/http/middleware/cors.js';
+import { parseJsonBody } from '../../adapters/http/middleware/json-parser.js';
 import {
   extractScreenshotData,
   getEffectiveBuildId,
@@ -21,38 +23,7 @@ import {
   buildServerStoppedMessage,
 } from './screenshot-server-options.js';
 
-// ============================================================================
-// Request Body Parsing
-// ============================================================================
-
-/**
- * Parse request body as JSON
- * @param {Object} options - Options
- * @param {Object} options.req - HTTP request
- * @param {Object} options.deps - Dependencies
- * @param {Function} options.deps.createError - Error factory
- * @returns {Promise<Object>} Parsed body
- */
-export function parseRequestBody({ req, deps }) {
-  let { createError } = deps;
-
-  return new Promise((resolve, reject) => {
-    let body = '';
-    req.on('data', chunk => {
-      body += chunk.toString();
-    });
-    req.on('end', () => {
-      try {
-        resolve(JSON.parse(body));
-      } catch {
-        reject(createError('Invalid JSON in request body', 'INVALID_JSON'));
-      }
-    });
-    req.on('error', error => {
-      reject(createError(`Request error: ${error.message}`, 'REQUEST_ERROR'));
-    });
-  });
-}
+export let maxScreenshotRequestBytes = 64 * 1024 * 1024;
 
 // ============================================================================
 // Request Handling
@@ -69,7 +40,19 @@ export function parseRequestBody({ req, deps }) {
  * @param {Object} options.deps.output - Output utilities
  */
 export async function handleRequest({ req, res, deps }) {
-  let { buildManager, createError, output } = deps;
+  let { buildManager, output } = deps;
+
+  if (
+    !isLoopbackHost(req.headers.host?.toLowerCase(), req.socket.localPort) ||
+    req.headers.origin ||
+    req.headers['sec-fetch-site']
+  ) {
+    sendResponse(res, {
+      status: 403,
+      body: { error: 'Browser origin or host is not allowed' },
+    });
+    return;
+  }
 
   // Check if this is a screenshot endpoint
   if (!isScreenshotEndpoint(req.method, req.url)) {
@@ -80,7 +63,7 @@ export async function handleRequest({ req, res, deps }) {
 
   try {
     // Parse request body
-    let body = await parseRequestBody({ req, deps: { createError } });
+    let body = await parseJsonBody(req, maxScreenshotRequestBytes);
 
     // Validate required fields
     let validation = validateScreenshotRequest(body);
@@ -99,6 +82,10 @@ export async function handleRequest({ req, res, deps }) {
     let response = buildSuccessResponse();
     sendResponse(res, response);
   } catch (error) {
+    if (error.code === 'BODY_TOO_LARGE') {
+      sendResponse(res, { status: 413, body: { error: error.message } });
+      return;
+    }
     output.error('Failed to process screenshot:', error);
     let response = buildInternalErrorResponse();
     sendResponse(res, response);

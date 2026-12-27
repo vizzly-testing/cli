@@ -3,13 +3,17 @@ import {
   existsSync as defaultExistsSync,
   readFileSync as defaultReadFileSync,
   unlinkSync as defaultUnlinkSync,
-  writeFileSync as defaultWriteFileSync,
 } from 'node:fs';
 import { join as defaultJoin, resolve as defaultResolve } from 'node:path';
 import { getDimensionsSync as defaultGetDimensionsSync } from '@vizzly-testing/honeydiff';
+import {
+  assertArtifactPath,
+  writeArtifactSync,
+} from '../../shared/artifact-files.js';
 import * as defaultOutput from '../../shared/output.js';
 import { safePath as defaultSafePath } from '../../shared/paths.js';
 import { convertPathToUrl } from '../reports/report.serializers.js';
+import { storedReportImagePath } from '../reports/report-images.js';
 import {
   createEmptyReport,
   removeReportComparison,
@@ -38,7 +42,8 @@ export const createTddHandler = (
     existsSync = defaultExistsSync,
     readFileSync = defaultReadFileSync,
     unlinkSync = defaultUnlinkSync,
-    writeFileSync = defaultWriteFileSync,
+    writeFileSync = (path, contents) =>
+      writeArtifactSync(workingDir, path, contents),
     join = defaultJoin,
     resolve = defaultResolve,
     Buffer = defaultBuffer,
@@ -53,9 +58,9 @@ export const createTddHandler = (
   let tddService = new TddService(config, workingDir, setBaseline);
   let reportStore = createReportStore(workingDir, {
     existsSync,
-    readFileSync,
-    writeFileSync,
-    unlinkSync,
+    ...(deps.readFileSync && { readFileSync }),
+    ...(deps.writeFileSync && { writeFileSync }),
+    ...(deps.unlinkSync && { unlinkSync }),
     join,
     output,
   });
@@ -168,7 +173,6 @@ export const createTddHandler = (
     }
 
     // Support both base64 encoded images and file paths
-    // Vitest browser mode returns file paths, so we need to handle both
     // Use explicit type from client if provided (fast path), otherwise detect (slow path)
     // Only accept valid type values to prevent invalid types from bypassing detection
     let imageBuffer;
@@ -563,15 +567,13 @@ export const createTddHandler = (
     name,
     { logDeletion = true } = {}
   ) => {
-    if (!imagePath) return 0;
+    let segments = storedReportImagePath(imagePath);
+    if (!segments) return 0;
 
     try {
       // Use safePath to validate the path stays within workingDir
-      const filePath = safePath(
-        workingDir,
-        '.vizzly',
-        imagePath.replace('/images/', '')
-      );
+      const filePath = safePath(workingDir, '.vizzly', ...segments);
+      if (!deps.unlinkSync) assertArtifactPath(workingDir, filePath);
 
       if (existsSync(filePath)) {
         unlinkSync(filePath);
@@ -609,6 +611,7 @@ export const createTddHandler = (
         'metadata.json'
       );
       if (existsSync(metadataPath) && comparison.signature) {
+        if (!deps.readFileSync) assertArtifactPath(workingDir, metadataPath);
         const metadata = JSON.parse(readFileSync(metadataPath, 'utf8'));
         if (metadata.screenshots) {
           const originalLength = metadata.screenshots.length;

@@ -2,9 +2,12 @@ import {
   existsSync as defaultExistsSync,
   readFileSync as defaultReadFileSync,
   unlinkSync as defaultUnlinkSync,
-  writeFileSync as defaultWriteFileSync,
 } from 'node:fs';
 import { join as defaultJoin } from 'node:path';
+import {
+  assertArtifactPath,
+  writeArtifactSync,
+} from '../../shared/artifact-files.js';
 import * as defaultOutput from '../../shared/output.js';
 import { createEmptyReport } from './report-state.js';
 
@@ -12,9 +15,12 @@ import { createEmptyReport } from './report-state.js';
 export function createReportStore(workingDir, io = {}) {
   let {
     existsSync = defaultExistsSync,
-    readFileSync = defaultReadFileSync,
-    writeFileSync = defaultWriteFileSync,
-    unlinkSync = defaultUnlinkSync,
+    readFileSync = (path, ...args) =>
+      defaultReadFileSync(assertArtifactPath(workingDir, path), ...args),
+    writeFileSync = (path, contents) =>
+      writeArtifactSync(workingDir, path, contents),
+    unlinkSync = path =>
+      defaultUnlinkSync(assertArtifactPath(workingDir, path)),
     join = defaultJoin,
     output = defaultOutput,
   } = io;

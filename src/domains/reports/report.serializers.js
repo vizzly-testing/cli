@@ -1,12 +1,23 @@
+import { isAbsolute, relative, sep } from 'node:path';
+
+export function reportImageUrl(segments) {
+  return `/images/${segments.map(encodeURIComponent).join('/')}`;
+}
+
 /**
  * Convert absolute file paths to web-accessible URLs
  */
 export let convertPathToUrl = (filePath, vizzlyDir) => {
   if (!filePath) return null;
   // Convert absolute path to relative path from .vizzly directory
-  if (filePath.startsWith(vizzlyDir)) {
-    let relativePath = filePath.substring(vizzlyDir.length + 1);
-    return `/images/${relativePath}`;
+  let path = relative(vizzlyDir, filePath);
+  if (
+    path &&
+    path !== '..' &&
+    !path.startsWith(`..${sep}`) &&
+    !isAbsolute(path)
+  ) {
+    return reportImageUrl(path.split(sep));
   }
   return filePath;
 };

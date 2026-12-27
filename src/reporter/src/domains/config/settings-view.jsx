@@ -104,7 +104,7 @@ function SettingSection({ title, source, description, children, noSource }) {
   );
 }
 
-function SettingsForm({ config, sources, onSave, isSaving }) {
+function SettingsForm({ config, sources, onSave, isSaving, readOnly }) {
   let initialFormData = getInitialFormData(config);
   let [formData, setFormData] = useState(initialFormData);
   let [hasChanges, setHasChanges] = useState(false);
@@ -167,6 +167,7 @@ function SettingsForm({ config, sources, onSave, isSaving }) {
               <Input
                 label="Threshold"
                 type="number"
+                disabled={readOnly}
                 value={formData.threshold}
                 onChange={e => handleFieldChange('threshold', e.target.value)}
                 hint="CIEDE2000 Delta E. 0 = exact, 2 = recommended"
@@ -193,6 +194,7 @@ function SettingsForm({ config, sources, onSave, isSaving }) {
               <Input
                 label="Port"
                 type="number"
+                disabled={readOnly}
                 value={formData.port}
                 onChange={e => handleFieldChange('port', e.target.value)}
                 hint="Default: 47392"
@@ -205,6 +207,7 @@ function SettingsForm({ config, sources, onSave, isSaving }) {
               <Input
                 label="Timeout"
                 type="number"
+                disabled={readOnly}
                 value={formData.timeout}
                 onChange={e => handleFieldChange('timeout', e.target.value)}
                 hint="Request timeout in milliseconds"
@@ -232,12 +235,14 @@ function SettingsForm({ config, sources, onSave, isSaving }) {
               <Input
                 label="Name Template"
                 type="text"
+                disabled={readOnly}
                 value={formData.buildName}
                 onChange={e => handleFieldChange('buildName', e.target.value)}
                 hint="Use {timestamp} for current time"
               />
               <Select
                 label="Environment"
+                disabled={readOnly}
                 value={formData.environment}
                 onChange={e => handleFieldChange('environment', e.target.value)}
                 options={[
@@ -262,6 +267,7 @@ function SettingsForm({ config, sources, onSave, isSaving }) {
               <Toggle
                 label="Auto-open Report"
                 description="Open dashboard in browser when starting TDD mode"
+                disabled={readOnly}
                 checked={formData.openReport}
                 onChange={e =>
                   handleFieldChange('openReport', e.target.checked)
@@ -277,7 +283,12 @@ function SettingsForm({ config, sources, onSave, isSaving }) {
         <Card hover={false}>
           <CardBody className="flex items-center justify-between">
             <div className="text-sm text-[var(--text-tertiary)]">
-              {hasValidationErrors ? (
+              {readOnly ? (
+                <span>
+                  Edit the project config file directly to change these
+                  settings.
+                </span>
+              ) : hasValidationErrors ? (
                 <span className="text-[var(--accent-danger)]">
                   Fix validation errors before saving
                 </span>
@@ -293,7 +304,7 @@ function SettingsForm({ config, sources, onSave, isSaving }) {
               <Button
                 variant="ghost"
                 onClick={handleReset}
-                disabled={!hasChanges || isSaving}
+                disabled={readOnly || !hasChanges || isSaving}
               >
                 Reset
               </Button>
@@ -301,7 +312,7 @@ function SettingsForm({ config, sources, onSave, isSaving }) {
                 variant="primary"
                 onClick={handleSave}
                 loading={isSaving}
-                disabled={!hasChanges || hasValidationErrors}
+                disabled={readOnly || !hasChanges || hasValidationErrors}
               >
                 Save Changes
               </Button>
@@ -423,6 +434,7 @@ export default function SettingsView() {
         key={JSON.stringify(configData?.config)}
         config={configData?.config}
         sources={configData?.sources}
+        readOnly={configData?.projectConfigWritable === false}
         onSave={handleSave}
         isSaving={updateMutation.isPending}
       />

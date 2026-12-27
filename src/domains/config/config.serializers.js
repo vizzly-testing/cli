@@ -1,5 +1,40 @@
 import { VizzlyError } from '../../shared/vizzly-error.js';
-import { buildMergedConfig } from './config.normalizers.js';
+import { buildMergedConfig, configEntries } from './config.normalizers.js';
+
+let dashboardFields = {
+  comparison: { threshold: Number.isFinite, minClusterSize: Number.isInteger },
+  server: { port: Number.isInteger, timeout: Number.isInteger },
+  build: {
+    name: value => typeof value === 'string',
+    environment: value => typeof value === 'string',
+  },
+  tdd: { openReport: value => typeof value === 'boolean' },
+};
+let dashboardSources = new Set(['default', 'project', 'global', 'env', 'cli']);
+
+export function serializeDashboardSettings(result) {
+  let config = {};
+  let sources = {};
+  for (let [section, fields] of Object.entries(dashboardFields)) {
+    let sectionConfig = result.config?.[section];
+    let selected = Object.entries(fields).flatMap(([field, isValid]) => {
+      let value = sectionConfig?.[field];
+      return isValid(value) ? [[field, value]] : [];
+    });
+    if (selected.length) config[section] = Object.fromEntries(selected);
+
+    let source = result.sources?.[section];
+    if (dashboardSources.has(source)) sources[section] = source;
+  }
+
+  let settings = { config };
+  if (result.sources) settings.sources = sources;
+  if (result.path === null || typeof result.path === 'string')
+    settings.path = result.path;
+  if (typeof result.projectConfigWritable === 'boolean')
+    settings.projectConfigWritable = result.projectConfigWritable;
+  return settings;
+}
 
 /**
  * Build a project config result object
@@ -78,7 +113,8 @@ export function stringifyWithIndent(value, depth = 0) {
   }
 
   if (typeof value === 'string') {
-    return `'${value.replace(/'/g, "\\'")}'`;
+    let escaped = JSON.stringify(value).slice(1, -1).replace(/'/g, "\\'");
+    return `'${escaped}'`;
   }
 
   if (typeof value === 'number' || typeof value === 'boolean') {
@@ -94,12 +130,13 @@ export function stringifyWithIndent(value, depth = 0) {
   }
 
   if (typeof value === 'object') {
-    let keys = Object.keys(value);
-    if (keys.length === 0) return '{}';
+    let entries = configEntries(value);
+    if (entries.length === 0) return '{}';
 
-    let items = keys.map(key => {
-      let val = stringifyWithIndent(value[key], depth + 1);
-      return `${indent}${key}: ${val}`;
+    let items = entries.map(([key, entry]) => {
+      let property = /^[A-Za-z_$][\w$]*$/.test(key) ? key : JSON.stringify(key);
+      let val = stringifyWithIndent(entry, depth + 1);
+      return `${indent}${property}: ${val}`;
     });
 
     return `{\n${items.join(',\n')}\n${prevIndent}}`;

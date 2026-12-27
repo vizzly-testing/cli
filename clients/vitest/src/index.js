@@ -8,7 +8,7 @@
  * IMPORTANT: This plugin fully replaces Vitest's system:
  * - Extends expect API via setup file injected into browser context
  * - Disables Vitest's native screenshot system (screenshotFailures: false)
- * - Makes direct HTTP calls from browser to Vizzly server
+ * - Forwards captures from the Vitest Node process to the Vizzly server
  * - TDD Mode: Local comparison with instant feedback dashboard
  * - Cloud Mode: Upload to Vizzly cloud, tests always pass
  *
@@ -101,6 +101,39 @@ export function vizzlyPlugin() {
             // Disable Vitest's native screenshot testing
             // Our custom matcher completely replaces it
             screenshotFailures: false,
+            commands: {
+              async vizzlySubmitScreenshot(_context, capture) {
+                let { image, ...options } = capture;
+                let signature = Buffer.from(
+                  image?.slice(0, 12) || '',
+                  'base64'
+                );
+                if (
+                  !signature
+                    .subarray(0, 8)
+                    .equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))
+                ) {
+                  throw new Error('Vizzly capture requires PNG data');
+                }
+                let response = await fetch(`${serverUrl}/screenshot`, {
+                  method: 'POST',
+                  redirect: 'error',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({
+                    ...options,
+                    image,
+                    type: 'base64',
+                    buildId: buildId || null,
+                  }),
+                });
+                if (!response.ok) {
+                  throw new Error(
+                    `HTTP ${response.status}: ${response.statusText}`
+                  );
+                }
+                return response.json();
+              },
+            },
           },
         },
       };

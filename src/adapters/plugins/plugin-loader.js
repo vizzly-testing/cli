@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
+import { glob } from 'node:fs/promises';
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { glob } from 'glob';
 import { z } from 'zod';
 import * as output from '../../shared/output.js';
 
@@ -72,15 +72,9 @@ async function discoverInstalledPlugins() {
 
   try {
     // Find all @vizzly-testing packages
-    let packageJsonPaths = await glob(
-      'node_modules/@vizzly-testing/*/package.json',
-      {
-        cwd: process.cwd(),
-        absolute: true,
-      }
-    );
-
-    for (let pkgPath of packageJsonPaths) {
+    let packages = glob('node_modules/@vizzly-testing/*/package.json');
+    for await (let filename of packages) {
+      let pkgPath = resolve(filename);
       try {
         let packageJson = JSON.parse(readFileSync(pkgPath, 'utf-8'));
 

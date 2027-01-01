@@ -12,7 +12,6 @@ import {
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { describe, it } from 'node:test';
-import { glob } from 'glob';
 import { createUploader } from './upload.service.js';
 
 async function withScreenshots(files, testFn) {
@@ -51,7 +50,6 @@ function createTestUploader(config = {}, deps = {}) {
         client: deps.client,
         createBuild: deps.createBuild || (async () => ({ id: 'build-123' })),
         getDefaultBranch: deps.getDefaultBranch || (async () => 'main'),
-        glob: deps.glob || glob,
         readFile,
         stat,
         checkShas: deps.checkShas || (async () => ({ existing: [] })),
@@ -108,10 +106,6 @@ describe('uploader/createUploader', () => {
         let requests = [];
         let progress = [];
         let createdBuildInfo;
-        let files = [
-          join(screenshotsDir, 'home-chrome.png'),
-          join(screenshotsDir, 'settings-firefox.png'),
-        ];
         let client = {
           request: async (path, options) => {
             requests.push({ path, options });
@@ -127,7 +121,6 @@ describe('uploader/createUploader', () => {
           {},
           {
             client,
-            glob: async () => files,
             createBuild: async (_client, buildInfo) => {
               createdBuildInfo = buildInfo;
               return { id: 'build-123' };
@@ -191,10 +184,6 @@ describe('uploader/createUploader', () => {
         'settings-firefox.png': Buffer.from('settings'),
       },
       async screenshotsDir => {
-        let files = [
-          join(screenshotsDir, 'home-chrome.png'),
-          join(screenshotsDir, 'settings-firefox.png'),
-        ];
         let checkedScreenshots;
         let uploadedFiles;
         let client = {
@@ -207,7 +196,6 @@ describe('uploader/createUploader', () => {
           {},
           {
             client,
-            glob: async () => files,
             checkShas: async (_client, screenshots) => {
               checkedScreenshots = screenshots;
               return {
@@ -239,10 +227,6 @@ describe('uploader/createUploader', () => {
         'settings-firefox.png': Buffer.from('settings'),
       },
       async screenshotsDir => {
-        let files = [
-          join(screenshotsDir, 'home-chrome.png'),
-          join(screenshotsDir, 'settings-firefox.png'),
-        ];
         let checkShasCalled = false;
         let uploadedFiles;
         let client = {
@@ -255,7 +239,6 @@ describe('uploader/createUploader', () => {
           {},
           {
             client,
-            glob: async () => files,
             checkShas: async () => {
               checkShasCalled = true;
               return { existing: [] };
@@ -315,7 +298,6 @@ describe('uploader/createUploader', () => {
           client: { request: async () => ({}) },
           createBuild: async () => ({ id: 'build-123' }),
           getDefaultBranch: async () => 'main',
-          glob: async () => [],
           readFile,
           stat: async () => {
             statCalled = true;

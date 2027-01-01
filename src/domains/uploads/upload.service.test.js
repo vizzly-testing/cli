@@ -1,4 +1,7 @@
 import assert from 'node:assert';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import {
   checkExistingFiles,
@@ -10,29 +13,14 @@ import {
 
 describe('uploader/operations', () => {
   describe('findScreenshots', () => {
-    it('finds PNG files in directory', async () => {
-      let globPattern = null;
-      let globOpts = null;
-
-      let deps = {
-        glob: async (pattern, opts) => {
-          globPattern = pattern;
-          globOpts = opts;
-          return ['/screenshots/test1.png', '/screenshots/test2.png'];
-        },
-      };
-
-      let result = await findScreenshots({
-        directory: '/screenshots',
-        deps,
-      });
-
-      assert.ok(globPattern.includes('*.png'));
-      assert.strictEqual(globOpts.absolute, true);
-      assert.deepStrictEqual(result, [
-        '/screenshots/test1.png',
-        '/screenshots/test2.png',
-      ]);
+    it('finds only PNG files under the selected directory', async t => {
+      let directory = await mkdtemp(join(tmpdir(), 'vizzly-png-'));
+      t.after(() => rm(directory, { recursive: true, force: true }));
+      await mkdir(join(directory, 'nested.png'));
+      let image = join(directory, 'nested.png', 'page.png');
+      await writeFile(image, 'fixture');
+      await writeFile(join(directory, 'notes.txt'), 'unrelated');
+      assert.deepStrictEqual(await findScreenshots({ directory }), [image]);
     });
   });
 

@@ -1,6 +1,5 @@
-import { realpath, stat } from 'node:fs/promises';
-import { relative } from 'node:path';
-import { glob } from 'glob';
+import { glob, realpath, stat } from 'node:fs/promises';
+import { relative, resolve } from 'node:path';
 import { buildEndpointWithParams } from '../../shared/cloud-protocol.js';
 import { readContainedFile } from '../../shared/files.js';
 import { getDefaultBranch } from '../../shared/git.js';
@@ -78,7 +77,6 @@ export function createUploader(
     client,
     createBuild,
     getDefaultBranch,
-    glob,
     stat,
     checkShas,
     createError: (message, code, context) => {
@@ -158,14 +156,17 @@ function delay(ms, signal) {
  * Find all PNG screenshots in a directory
  * @param {Object} options - Options
  * @param {string} options.directory - Directory to search
- * @param {Object} options.deps - Dependencies
- * @param {Function} options.deps.glob - Glob function
- * @returns {Promise<Array<string>>} Array of file paths
+ * @returns {Promise<string[]>}
  */
-export async function findScreenshots({ directory, deps }) {
-  let { glob } = deps;
-  let pattern = buildScreenshotPattern();
-  return glob(pattern, { cwd: directory, absolute: true, nodir: true });
+export async function findScreenshots({ directory }) {
+  let files = [];
+  for await (let entry of glob(buildScreenshotPattern(), {
+    cwd: directory,
+    withFileTypes: true,
+  })) {
+    if (entry.isFile()) files.push(resolve(entry.parentPath, entry.name));
+  }
+  return files.sort();
 }
 
 /**
@@ -418,7 +419,6 @@ export async function upload({
     client,
     createBuild,
     getDefaultBranch,
-    glob,
     stat,
     checkShas,
     createError,
@@ -454,7 +454,6 @@ export async function upload({
     // Find screenshots
     let files = await findScreenshots({
       directory: screenshotRoot,
-      deps: { glob },
     });
     let filesValidation = validateFilesFound(files, screenshotsDir);
     if (!filesValidation.valid) {

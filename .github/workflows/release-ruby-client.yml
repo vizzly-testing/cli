@@ -15,10 +15,19 @@ on:
 
 concurrency:
   group: sdk-release
-  cancel-in-progress: false
+  queue: max
 
 jobs:
+  prepare:
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/prepare-release.yml
+    with:
+      project: ruby
+
   release:
+    needs: prepare
     # Match the Ruby test jobs and the pinned setup action.
     runs-on: ubuntu-24.04
     permissions:
@@ -46,11 +55,6 @@ jobs:
         run: |
           git config --local user.email "${{ secrets.GIT_USER_EMAIL }}"
           git config --local user.name "${{ secrets.GIT_USER_NAME }}"
-
-      - name: Ensure we have latest main
-        run: |
-          git fetch origin main
-          git reset --hard origin/main
 
       - name: Get current version
         id: current_version
@@ -87,47 +91,6 @@ jobs:
           echo "version=$NEW_VERSION" >> $GITHUB_OUTPUT
           echo "tag=ruby/v$NEW_VERSION" >> $GITHUB_OUTPUT
 
-      - name: Generate changelog
-        continue-on-error: true
-        uses: openai/codex-action@a26d2d4d8b78a694338b8e3715c3630254340b2c # v1
-        with:
-          openai-api-key: ${{ secrets.OPENAI_API_KEY }}
-          model: gpt-5.6-luna
-          sandbox: workspace-write
-          safety-strategy: drop-sudo
-          prompt: |
-            Generate release notes for the Vizzly Ruby Client SDK v${{ steps.new_version.outputs.version }}.
-
-            Context:
-            - Client location: `clients/ruby/`
-            - Previous tag: `ruby/v${{ steps.current_version.outputs.version }}`
-            - New version: `${{ steps.new_version.outputs.version }}`
-            - This is a monorepo with multiple clients and a CLI.
-
-            Instructions:
-            1. Use git commands to inspect commits and changed files since the previous Ruby tag.
-            2. Analyze which changes are relevant to `clients/ruby/`.
-            3. Read relevant code changes when commit messages are not enough.
-            4. Generate user-friendly release notes with categories: Added, Changed, Fixed.
-            5. Focus on user-facing changes only.
-            6. If there are no relevant changes, output: "No changes to Ruby client in this release".
-            7. Save the changelog to `clients/ruby/CHANGELOG-RELEASE.md`.
-
-            Use this format:
-
-            ## What's Changed
-
-            ### Added
-            - New features
-
-            ### Changed
-            - Breaking or notable changes
-
-            ### Fixed
-            - Bug fixes
-
-            **Full Changelog**: https://github.com/vizzly-testing/cli/compare/ruby/v${{ steps.current_version.outputs.version }}...ruby/v${{ steps.new_version.outputs.version }}
-
       - name: Install dependencies
         working-directory: ./clients/ruby
         run: bundle install
@@ -137,31 +100,6 @@ jobs:
         run: |
           sed -i.bak "s/spec.version = '[^']*'/spec.version = '${{ steps.new_version.outputs.version }}'/" vizzly.gemspec
           rm vizzly.gemspec.bak
-
-      - name: Update CHANGELOG.md
-        working-directory: ./clients/ruby
-        run: |
-          # Check if changelog was generated successfully
-          if [ ! -f CHANGELOG-RELEASE.md ]; then
-            echo "Warning: CHANGELOG-RELEASE.md not found, creating fallback changelog"
-            cat > CHANGELOG-RELEASE.md << 'EOF'
-          ## What's Changed
-
-          Release v${{ steps.new_version.outputs.version }}
-
-          See the full diff for detailed changes.
-          EOF
-          fi
-
-          # Prepend new release to CHANGELOG.md
-          echo -e "# Vizzly Ruby Client Changelog\n" > CHANGELOG-NEW.md
-          echo "## [${{ steps.new_version.outputs.version }}] - $(date +%Y-%m-%d)" >> CHANGELOG-NEW.md
-          echo "" >> CHANGELOG-NEW.md
-          cat CHANGELOG-RELEASE.md >> CHANGELOG-NEW.md
-          echo "" >> CHANGELOG-NEW.md
-          tail -n +2 CHANGELOG.md >> CHANGELOG-NEW.md
-          mv CHANGELOG-NEW.md CHANGELOG.md
-          rm CHANGELOG-RELEASE.md
 
       - name: Run tests
         working-directory: ./clients/ruby
@@ -175,14 +113,16 @@ jobs:
             exit 1
           fi
 
-      - name: Configure git identity
-        run: |
-          git config --local user.email "${{ secrets.GIT_USER_EMAIL }}"
-          git config --local user.name "${{ secrets.GIT_USER_NAME }}"
+      - name: Verify release before publishing
+        env:
+          REVIEWED_VERSION: ${{ needs.prepare.outputs.version }}
+          HAS_NOTES: ${{ needs.prepare.outputs.notes != '' }}
+          VERSION: ${{ steps.new_version.outputs.version }}
+        run: bash scripts/verify-publication.sh
 
       - name: Commit and push changes
         run: |
-          git add clients/ruby/vizzly.gemspec clients/ruby/CHANGELOG.md
+          git add clients/ruby/vizzly.gemspec
           git commit -m "🔖 Ruby client v${{ steps.new_version.outputs.version }}"
           git push origin main
 
@@ -192,24 +132,12 @@ jobs:
           token: ${{ secrets.RELEASE_PAT || secrets.GITHUB_TOKEN }}
           working-directory: ./clients/ruby
 
-      - name: Read changelog for release
-        id: release_notes
-        working-directory: ./clients/ruby
-        run: |
-          # Extract just this version's changelog
-          CHANGELOG=$(sed -n '/## \[${{ steps.new_version.outputs.version }}\]/,/## \[/p' CHANGELOG.md | sed '$ d')
-          {
-            echo 'notes<<CHANGELOG_EOF'
-            echo "$CHANGELOG"
-            echo 'CHANGELOG_EOF'
-          } >> $GITHUB_OUTPUT
-
       - name: Create GitHub Release
         uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3.0.3
         with:
           tag_name: ${{ steps.new_version.outputs.tag }}
           name: 💎 Ruby Client v${{ steps.new_version.outputs.version }}
-          body: ${{ steps.release_notes.outputs.notes }}
+          body: ${{ needs.prepare.outputs.notes }}
           files: ./clients/ruby/pkg/vizzly-${{ steps.new_version.outputs.version }}.gem
           draft: false
           prerelease: false

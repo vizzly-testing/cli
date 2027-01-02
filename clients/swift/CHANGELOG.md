@@ -1,5 +1,14 @@
 # Vizzly Swift SDK Changelog
 
+## [0.1.4] - 2027-01-02
+
+## What's Changed
+
+Release v0.1.4
+
+See the full diff for detailed changes.
+
+
 ## [0.1.3] - 2026-10-29
 
 ## What's Changed

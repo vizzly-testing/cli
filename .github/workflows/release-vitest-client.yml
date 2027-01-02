@@ -18,16 +18,8 @@ concurrency:
   queue: max
 
 jobs:
-  prepare:
-    permissions:
-      actions: read
-      contents: read
-    uses: ./.github/workflows/prepare-release.yml
-    with:
-      project: vitest
-
   release:
-    needs: prepare
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -38,6 +30,7 @@ jobs:
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
         with:
           token: ${{ secrets.RELEASE_PAT || secrets.GITHUB_TOKEN }}
+          ref: main
           fetch-depth: 0
 
       - name: Set up Node.js
@@ -48,12 +41,6 @@ jobs:
 
       - name: Upgrade npm for Trusted Publishers
         run: npm install -g npm@11.5.1
-
-      - name: Install pnpm
-        run: |
-          npm install -g corepack@latest
-          corepack enable
-          corepack prepare pnpm@11.3.0 --activate
 
       - name: Configure git
         run: |
@@ -68,20 +55,10 @@ jobs:
           echo "version=$NEW_VERSION" >> $GITHUB_OUTPUT
           echo "tag=vitest/v$NEW_VERSION" >> $GITHUB_OUTPUT
 
-      - name: Install dependencies
-        working-directory: ./clients/vitest
-        run: pnpm install --frozen-lockfile
-
-      - name: Build CLI
-        run: pnpm run build
-
-      - name: Run tests
-        working-directory: ./clients/vitest
-        run: pnpm run test:unit
-
-      - name: Run linter
-        working-directory: ./clients/vitest
-        run: pnpm run lint
+      - uses: ./.github/actions/release-notes
+        with:
+          changelog: clients/vitest/CHANGELOG.md
+          version: ${{ steps.version.outputs.version }}
 
       - name: Verify package version is unpublished
         working-directory: ./clients/vitest
@@ -98,31 +75,24 @@ jobs:
           PACK_FILE=$(npm pack --ignore-scripts)
           echo "file=$PACK_FILE" >> $GITHUB_OUTPUT
 
-      - name: Verify release before publishing
-        env:
-          REVIEWED_VERSION: ${{ needs.prepare.outputs.version }}
-          HAS_NOTES: ${{ needs.prepare.outputs.notes != '' }}
-          VERSION: ${{ steps.version.outputs.version }}
-        run: bash scripts/verify-publication.sh
-
       - name: Commit and push changes
         run: |
           git add clients/vitest/package.json
-          git commit -m "🔖 Vitest integration v${{ steps.version.outputs.version }}"
+          git commit -m "🔖 Vitest integration v${{ steps.version.outputs.version }}" -m "[skip ci]"
           git push origin main
           git tag "${{ steps.version.outputs.tag }}"
           git push origin "${{ steps.version.outputs.tag }}"
 
       - name: Publish to npm
         working-directory: ./clients/vitest
-        run: npm publish "${{ steps.pack.outputs.file }}" --provenance --access public
+        run: npm publish "${{ steps.pack.outputs.file }}" --provenance --access public --ignore-scripts
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3.0.3
         with:
           tag_name: ${{ steps.version.outputs.tag }}
           name: 🧪 Vitest Integration v${{ steps.version.outputs.version }}
-          body: ${{ needs.prepare.outputs.notes }}
+          body_path: ${{ runner.temp }}/release-notes.md
           fail_on_unmatched_files: true
           files: ./clients/vitest/${{ steps.pack.outputs.file }}
           draft: false

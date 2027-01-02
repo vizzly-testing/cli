@@ -1,0 +1,31 @@
+name: Read release notes
+description: Use the matching changelog entry for the GitHub release.
+inputs:
+  changelog:
+    description: Package changelog
+    required: true
+  version:
+    description: Version being published
+    required: true
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        CHANGELOG: ${{ inputs.changelog }}
+        VERSION: ${{ inputs.version }}
+      run: |
+        notes="$RUNNER_TEMP/release-notes.md"
+        awk -v heading="[$VERSION]" '
+          /^## \[/ {
+            if (found) exit
+            found = ($2 == heading)
+            if (found && FILENAME == "clients/ruby/CHANGELOG.md") print
+            next
+          }
+          found { print }
+        ' "$CHANGELOG" > "$notes"
+        if ! grep -q '^[^#[:space:]]' "$notes"; then
+          echo "::error file=$CHANGELOG::Add notes for $VERSION before publishing."
+          exit 1
+        fi

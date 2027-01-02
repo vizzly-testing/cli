@@ -370,31 +370,13 @@ jobs:
     needs: [changes, ruby, storybook, static-site, vitest, swift, ember]
     if: always()
     steps:
-      - name: Check SDK unit tests
+      - name: Require changed SDKs to pass
+        env:
+          SUITES: ${{ toJSON(needs) }}
         run: |
-          # Only check jobs that were supposed to run
-          if [[ "${{ needs.changes.outputs.ruby }}" == "true" && "${{ needs.ruby.result }}" == "failure" ]]; then
-            echo "Ruby SDK tests failed"
-            exit 1
-          fi
-          if [[ "${{ needs.changes.outputs.storybook }}" == "true" && "${{ needs.storybook.result }}" == "failure" ]]; then
-            echo "Storybook SDK tests failed"
-            exit 1
-          fi
-          if [[ "${{ needs.changes.outputs.static-site }}" == "true" && "${{ needs.static-site.result }}" == "failure" ]]; then
-            echo "Static-Site SDK tests failed"
-            exit 1
-          fi
-          if [[ "${{ needs.changes.outputs.vitest }}" == "true" && "${{ needs.vitest.result }}" == "failure" ]]; then
-            echo "Vitest SDK tests failed"
-            exit 1
-          fi
-          if [[ "${{ needs.changes.outputs.swift }}" == "true" && "${{ needs.swift.result }}" == "failure" ]]; then
-            echo "Swift SDK tests failed"
-            exit 1
-          fi
-          if [[ "${{ needs.changes.outputs.ember }}" == "true" && "${{ needs.ember.result }}" == "failure" ]]; then
-            echo "Ember SDK tests failed"
-            exit 1
-          fi
-          echo "All SDK unit tests passed (or skipped)"
+          jq -e '
+            .changes.result == "success" and
+            (.changes.outputs as $changed | del(.changes) | to_entries |
+              all(.[]; .value.result == "success" or
+                (.value.result == "skipped" and $changed[.key] == "false")))
+          ' <<< "$SUITES"

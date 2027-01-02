@@ -123,6 +123,7 @@ jobs:
           tag_name: ${{ steps.version.outputs.tag }}
           name: 🧪 Vitest Integration v${{ steps.version.outputs.version }}
           body: ${{ needs.prepare.outputs.notes }}
+          fail_on_unmatched_files: true
           files: ./clients/vitest/${{ steps.pack.outputs.file }}
           draft: false
           prerelease: false

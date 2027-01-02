@@ -131,6 +131,19 @@ jobs:
         with:
           token: ${{ secrets.RELEASE_PAT || secrets.GITHUB_TOKEN }}
           working-directory: ./clients/ruby
+          # rubygems-await crashed after 0.4.0 was already live. Verify the actual download below.
+          await-release: 'false'
+
+      - name: Verify the gem served by RubyGems
+        working-directory: ./clients/ruby
+        env:
+          VERSION: ${{ steps.new_version.outputs.version }}
+        run: |
+          file="vizzly-$VERSION.gem"
+          curl --fail --silent --show-error --location --max-time 30 \
+            --retry 5 --retry-all-errors --retry-max-time 120 \
+            --output "$RUNNER_TEMP/$file" "https://rubygems.org/downloads/$file"
+          cmp "pkg/$file" "$RUNNER_TEMP/$file"
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3.0.3
@@ -138,6 +151,7 @@ jobs:
           tag_name: ${{ steps.new_version.outputs.tag }}
           name: 💎 Ruby Client v${{ steps.new_version.outputs.version }}
           body: ${{ needs.prepare.outputs.notes }}
+          fail_on_unmatched_files: true
           files: ./clients/ruby/pkg/vizzly-${{ steps.new_version.outputs.version }}.gem
           draft: false
           prerelease: false

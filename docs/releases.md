@@ -19,7 +19,10 @@ SDK tags include the project name on both sides, like
 The CLI and SDKs share a queue. If main moves while a release waits or
 builds, start a new dispatch after the new commit passes. Rerunning the
 old dispatch keeps its original commit. If publishing already started,
-check which steps finished before retrying.
+check which steps finished before retrying. For Ruby, the workflow compares
+the RubyGems download with the local gem before attaching it to the GitHub
+release. If that check fails, verify the published gem before retrying.
+Don't bump the version again just to recreate a missing release page.
 
 ## When an SDK test changes
 

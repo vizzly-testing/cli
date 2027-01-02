@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
@@ -108,4 +111,55 @@ test('cloud runs account for uploaded and reused screenshots even when the test 
   ]) {
     assert.notEqual(check('cloud', { ...good, ...invalid }).status, 0);
   }
+});
+
+test('the final publishing check stops stale dispatches and missing or mismatched notes', {
+  skip: process.platform === 'win32',
+}, t => {
+  let cwd = mkdtempSync(join(tmpdir(), 'vizzly-release-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  let git = (...args) =>
+    execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
+  git('init', '-q', '-b', 'main');
+  git('remote', 'add', 'origin', cwd);
+  let commit = () =>
+    git(
+      '-c',
+      'user.name=Release Test',
+      '-c',
+      'user.email=test@example.invalid',
+      '-c',
+      'commit.gpgsign=false',
+      'commit',
+      '--allow-empty',
+      '-qm',
+      'fixture'
+    );
+  commit();
+  let sha = git('rev-parse', 'HEAD');
+  let guard = fileURLToPath(
+    new URL('../../scripts/verify-publication.sh', import.meta.url)
+  );
+  function checkRelease(overrides) {
+    return spawnSync('bash', [guard], {
+      cwd,
+      encoding: 'utf8',
+      env: {
+        PATH: process.env.PATH,
+        GITHUB_SHA: sha,
+        VERSION: '1.0.0',
+        REVIEWED_VERSION: '1.0.0',
+        HAS_NOTES: 'true',
+        ...overrides,
+      },
+    });
+  }
+  let ready = checkRelease();
+  assert.equal(ready.status, 0, ready.stderr);
+  assert.equal(checkRelease({ HAS_NOTES: 'false' }).status, 1);
+  assert.equal(checkRelease({ REVIEWED_VERSION: '1.0.1' }).status, 1);
+  commit();
+  let stale = checkRelease();
+  assert.equal(stale.status, 1);
+  assert.match(stale.stdout, /Main changed/);
 });

@@ -12,6 +12,7 @@ on:
           - patch
           - minor
           - major
+
 concurrency:
   group: sdk-release
   queue: max
@@ -132,6 +133,7 @@ jobs:
           tag_name: ${{ steps.new_version.outputs.tag }}
           name: 📱 Swift SDK v${{ steps.new_version.outputs.version }}
           body: ${{ needs.prepare.outputs.notes }}
+          fail_on_unmatched_files: true
           files: ./clients/swift/${{ steps.pack.outputs.file }}
           draft: false
           prerelease: false

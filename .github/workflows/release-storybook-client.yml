@@ -130,6 +130,7 @@ jobs:
           tag_name: ${{ steps.version.outputs.tag }}
           name: 📚 Storybook Plugin v${{ steps.version.outputs.version }}
           body: ${{ needs.prepare.outputs.notes }}
+          fail_on_unmatched_files: true
           files: ./clients/storybook/${{ steps.pack.outputs.file }}
           draft: false
           prerelease: false

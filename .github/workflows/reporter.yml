@@ -5,6 +5,19 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+    paths:
+      - 'bin/**'
+      - 'src/**'
+      - '!src/**/*.test.js'
+      - 'tests/reporter/**'
+      - 'tests/fixtures/**'
+      - 'tests/helpers/**'
+      - 'package.json'
+      - 'pnpm-lock.yaml'
+      - 'pnpm-workspace.yaml'
+      - '*.config.js'
+      - 'babel.config.json'
+      - '.github/workflows/reporter.yml'
 
 jobs:
   visual:

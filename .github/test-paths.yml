@@ -1,0 +1,50 @@
+# Shared CLI and workspace changes can affect any SDK.
+shared: &shared
+  - 'src/{adapters,domains,shared}/**/!(*.test.js)'
+  - 'src/index.*'
+  - 'bin/**'
+  - 'package.json'
+  - 'pnpm-lock.yaml'
+  - 'pnpm-workspace.yaml'
+  - 'babel.config.json'
+  - 'vizzly.config.js'
+  - '.github/test-paths.yml'
+
+# The root Node suite also covers the Swift preview plugin.
+cli:
+  - *shared
+  - 'src/**'
+  - 'tests/**'
+  - 'test-d/**'
+  - 'scripts/**'
+  - 'skills/**'
+  - 'clients/swift/{src,tests-js}/**'
+  - 'clients/swift/package.json'
+  - '.npmignore'
+  - '*.config.js'
+  - '.github/workflows/ci.yml'
+
+sdk: &sdk
+  - *shared
+  - '.github/workflows/sdk-*.yml'
+core-js: *sdk
+test-site: 'test-site/**/!(*.md)'
+ruby:
+  - *sdk
+  - 'clients/ruby/**/!(*.md)'
+swift:
+  - *sdk
+  - 'Package.swift'
+  - 'clients/swift/**/!(*.md)'
+ember:
+  - *sdk
+  - 'clients/ember/**/!(*.md)'
+storybook:
+  - *sdk
+  - 'clients/storybook/**/!(*.md)'
+static-site:
+  - *sdk
+  - 'clients/static-site/**/!(*.md)'
+vitest:
+  - *sdk
+  - 'clients/vitest/**/!(*.md)'

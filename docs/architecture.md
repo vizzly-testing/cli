@@ -197,6 +197,11 @@ resolve the same packaged artifacts.
 
 ## Verify the change
 
+PRs always run lint. [Test paths](../.github/test-paths.yml) select the CLI
+and SDK suites. A Ruby-only PR runs Ruby unit and E2E tests. Shared CLI or
+workspace changes run every SDK. Keep the three required status jobs running
+even if no suites apply. Every push to `main` runs the full suite.
+
 Focused `*.test.js` files live beside their owning domain, shared capability,
 server, plugin, client, or SDK module. This includes deterministic contracts and
 integration tests with a clear owner. A filename such as

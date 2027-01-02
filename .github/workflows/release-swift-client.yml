@@ -29,7 +29,7 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
         with:
-          token: ${{ secrets.RELEASE_PAT || secrets.GITHUB_TOKEN }}
+          token: ${{ secrets.RELEASE_PAT }}
           ref: main
           fetch-depth: 0
 
@@ -110,7 +110,7 @@ jobs:
       - name: Commit and push changes
         run: |
           git add clients/swift/package.json
-          git commit -m "🔖 Swift client v${{ steps.new_version.outputs.version }}" -m "[skip ci]"
+          git commit -m "🔖 Swift client v${{ steps.new_version.outputs.version }}"
           git tag "${{ steps.new_version.outputs.tag }}"
           git tag "${{ steps.new_version.outputs.spm_tag }}"
           git push --atomic origin \

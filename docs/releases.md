@@ -10,5 +10,7 @@
    publishes the package and uses that entry for the GitHub release.
 4. Check the registry, tag and GitHub release before releasing the next package.
 
-Release workflows share a queue. Version-only commits skip CI. If publishing
-stops partway through, check what shipped before retrying.
+Releases share a queue. Every push to `main` runs the full suite, including
+version bumps. Keep `RELEASE_PAT` configured so release pushes trigger CI.
+Publishing runs separately. If it stops partway through, check what shipped
+before retrying.

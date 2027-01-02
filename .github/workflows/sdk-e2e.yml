@@ -7,11 +7,36 @@ on:
     branches: [main]
 
 jobs:
+  changes:
+    name: Select SDK E2E tests
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      core-js: ${{ github.event_name == 'push' || steps.filter.outputs.test-site == 'true' || steps.filter.outputs.core-js }}
+      ruby: ${{ github.event_name == 'push' || steps.filter.outputs.test-site == 'true' || steps.filter.outputs.ruby }}
+      storybook: ${{ github.event_name == 'push' || steps.filter.outputs.storybook }}
+      static-site: ${{ github.event_name == 'push' || steps.filter.outputs.test-site == 'true' || steps.filter.outputs.static-site }}
+      vitest: ${{ github.event_name == 'push' || steps.filter.outputs.test-site == 'true' || steps.filter.outputs.vitest }}
+      swift: ${{ github.event_name == 'push' || steps.filter.outputs.swift }}
+      ember: ${{ github.event_name == 'push' || steps.filter.outputs.ember }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        if: github.event_name == 'pull_request'
+      - uses: dorny/paths-filter@fbd0ab8f3e69293af611ebaee6363fc25e6d187d # v4
+        if: github.event_name == 'pull_request'
+        id: filter
+        with:
+          filters: .github/test-paths.yml
+
   # Core JS Client (test-site with Playwright)
   core-js:
     name: Core JS Client
     runs-on: ubuntu-latest
     timeout-minutes: 8
+    needs: changes
+    if: needs.changes.outputs.core-js == 'true'
 
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
@@ -74,6 +99,8 @@ jobs:
     name: Vitest SDK
     runs-on: ubuntu-latest
     timeout-minutes: 8
+    needs: changes
+    if: needs.changes.outputs.vitest == 'true'
 
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
@@ -137,6 +164,8 @@ jobs:
     name: Storybook SDK
     runs-on: ubuntu-latest
     timeout-minutes: 8
+    needs: changes
+    if: needs.changes.outputs.storybook == 'true'
 
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
@@ -221,6 +250,8 @@ jobs:
     name: Static-Site SDK
     runs-on: ubuntu-latest
     timeout-minutes: 8
+    needs: changes
+    if: needs.changes.outputs.static-site == 'true'
 
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
@@ -299,6 +330,8 @@ jobs:
     name: Ember SDK
     runs-on: ubuntu-latest
     timeout-minutes: 8
+    needs: changes
+    if: needs.changes.outputs.ember == 'true'
 
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
@@ -371,6 +404,8 @@ jobs:
     # Keep Ruby 3.0/3.1 and the pinned setup action on a supported image.
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    needs: changes
+    if: needs.changes.outputs.ruby == 'true'
 
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
@@ -429,6 +464,8 @@ jobs:
     name: Swift SDK
     runs-on: macos-latest
     timeout-minutes: 10
+    needs: changes
+    if: needs.changes.outputs.swift == 'true'
 
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
@@ -473,10 +510,16 @@ jobs:
   check:
     name: E2E Status
     runs-on: ubuntu-latest
-    needs: [core-js, vitest, storybook, static-site, ember, ruby, swift]
+    needs: [changes, core-js, vitest, storybook, static-site, ember, ruby, swift]
     if: always()
     steps:
-      - name: Require every SDK suite to pass
+      - name: Require selected SDKs to pass
         env:
           SUITES: ${{ toJSON(needs) }}
-        run: jq -e 'all(.[]; .result == "success")' <<< "$SUITES"
+        run: |
+          jq -e '
+            .changes.result == "success" and
+            (.changes.outputs as $changed | del(.changes) | to_entries |
+              all(.[]; .value.result == "success" or
+                (.value.result == "skipped" and $changed[.key] == "false")))
+          ' <<< "$SUITES"

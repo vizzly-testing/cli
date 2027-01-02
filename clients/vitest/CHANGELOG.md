@@ -7,11 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.3.0] - 2027-01-02
 
-## What's Changed
+## What changed
 
-Release v0.3.0
+Vitest now verifies the local Vizzly server before forwarding screenshots from Browser Mode. Your tests can keep using `toMatchScreenshot`.
 
-See the full diff for detailed changes.
+Stop your TDD server and run `pnpm add -D @vizzly-testing/cli@0.42.0 @vizzly-testing/vitest@0.3.0` in your test project. Restart the server and Vitest, then check the screenshot count.
+
+[Local screenshot verification](https://github.com/vizzly-testing/cli/security/advisories/GHSA-63c2-mphp-rg62) · [Full changelog](https://github.com/vizzly-testing/cli/compare/vitest/v0.2.1...vitest/v0.3.0)
 
 ## [0.2.1] - 2026-12-27
 

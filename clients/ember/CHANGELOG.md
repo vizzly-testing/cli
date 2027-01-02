@@ -7,11 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.2.0] - 2027-01-02
 
-## What's Changed
+## What changed
 
-Release v0.2.0
+The Testem launcher now verifies the local Vizzly server before sending screenshots. It also checks the path before saving browser settings to `.vizzly/playwright.json`.
 
-See the full diff for detailed changes.
+Stop your TDD server and run `pnpm add -D @vizzly-testing/cli@0.42.0 @vizzly-testing/ember@0.2.0`. Restart the server and Testem, then check that a screenshot from your test shows up in the dashboard.
+
+[Local screenshot verification](https://github.com/vizzly-testing/cli/security/advisories/GHSA-63c2-mphp-rg62) · [Full changelog](https://github.com/vizzly-testing/cli/compare/ember/v0.1.2...ember/v0.2.0)
 
 ## [0.1.2] - 2026-12-27
 

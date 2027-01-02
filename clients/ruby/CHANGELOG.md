@@ -4,10 +4,15 @@
 
 ## What's Changed
 
-Release v0.4.0
+### Changed
 
-See the full diff for detailed changes.
+The gem verifies the local Vizzly server before sending screenshots. If verification fails, it skips capture and prints upgrade instructions once per client. Your tests can still pass, so check the screenshot count after upgrading.
 
+### Upgrade
+
+Stop your TDD server and update `@vizzly-testing/cli` to `0.42.0` in your test project. Set `gem 'vizzly', '~> 0.4.0'` in your Gemfile and run `bundle update vizzly`. Restart the server and your tests.
+
+[Local screenshot verification](https://github.com/vizzly-testing/cli/security/advisories/GHSA-63c2-mphp-rg62) · [Full changelog](https://github.com/vizzly-testing/cli/compare/ruby/v0.3.0...ruby/v0.4.0)
 
 ## [0.3.0] - 2026-06-01
 

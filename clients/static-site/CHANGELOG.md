@@ -7,11 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.4.0] - 2027-01-02
 
-## What's Changed
+## What changed
 
-Release v0.4.0
+The static site plugin now verifies the local Vizzly server before sending screenshots. The preview server only serves files from your site build.
 
-See the full diff for detailed changes.
+Stop your TDD server and run `pnpm add -D @vizzly-testing/cli@0.42.0 @vizzly-testing/static-site@0.4.0`. Restart the server and run `pnpm exec vizzly static-site ./dist` with your build folder. Check the page count in the dashboard.
+
+[Local screenshot verification](https://github.com/vizzly-testing/cli/security/advisories/GHSA-63c2-mphp-rg62) · [Full changelog](https://github.com/vizzly-testing/cli/compare/static-site/v0.3.3...static-site/v0.4.0)
 
 ## [0.3.3] - 2026-12-27
 

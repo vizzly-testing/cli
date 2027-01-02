@@ -2,12 +2,14 @@
 
 ## [0.1.4] - 2027-01-02
 
-## What's Changed
+XCTest now verifies the local Vizzly server before sending screenshots.
 
-Release v0.1.4
+- `vizzly tdd run` passes the session to Xcode, including when you use a custom port.
+- SwiftUI preview capture checks the output folder before replacing files.
 
-See the full diff for detailed changes.
+Stop your TDD server and update `@vizzly-testing/cli` to `0.42.0`. The CLI and Swift package share a repository, so choose **Exact Version** `0.1.4` in Xcode and rebuild your test target. For SwiftUI previews, update `@vizzly-testing/swift` to `0.1.4` too. Restart the server and check the screenshot count.
 
+[Local screenshot verification](https://github.com/vizzly-testing/cli/security/advisories/GHSA-63c2-mphp-rg62) · [Full changelog](https://github.com/vizzly-testing/cli/compare/swift/v0.1.3...swift/v0.1.4)
 
 ## [0.1.3] - 2026-10-29
 

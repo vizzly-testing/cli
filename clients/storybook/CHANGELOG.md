@@ -7,11 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.9.0] - 2027-01-02
 
-## What's Changed
+Storybook now verifies the local Vizzly server before sending screenshots. The preview server only serves files from your Storybook build.
 
-Release v0.9.0
+Stop your TDD server and run `pnpm add -D @vizzly-testing/cli@0.42.0 @vizzly-testing/storybook@0.9.0`. Restart the server, run `pnpm exec vizzly storybook ./storybook-static` and check a story in the dashboard.
 
-See the full diff for detailed changes.
+[Local screenshot verification](https://github.com/vizzly-testing/cli/security/advisories/GHSA-63c2-mphp-rg62) · [Full changelog](https://github.com/vizzly-testing/cli/compare/storybook/v0.8.2...storybook/v0.9.0)
 
 ## [0.8.2] - 2026-11-02
 

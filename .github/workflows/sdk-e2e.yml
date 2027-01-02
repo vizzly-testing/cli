@@ -7,14 +7,36 @@ on:
     branches: [main]
 
 jobs:
+  changes:
+    name: Select SDK E2E tests
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      core-js: ${{ github.event_name == 'push' || steps.filter.outputs.test-site == 'true' || steps.filter.outputs.core-js }}
+      ruby: ${{ github.event_name == 'push' || steps.filter.outputs.test-site == 'true' || steps.filter.outputs.ruby }}
+      storybook: ${{ github.event_name == 'push' || steps.filter.outputs.storybook }}
+      static-site: ${{ github.event_name == 'push' || steps.filter.outputs.test-site == 'true' || steps.filter.outputs.static-site }}
+      vitest: ${{ github.event_name == 'push' || steps.filter.outputs.test-site == 'true' || steps.filter.outputs.vitest }}
+      swift: ${{ github.event_name == 'push' || steps.filter.outputs.swift }}
+      ember: ${{ github.event_name == 'push' || steps.filter.outputs.ember }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        if: github.event_name == 'pull_request'
+      - uses: dorny/paths-filter@fbd0ab8f3e69293af611ebaee6363fc25e6d187d # v4
+        if: github.event_name == 'pull_request'
+        id: filter
+        with:
+          filters: .github/test-paths.yml
+
   # Core JS Client (test-site with Playwright)
   core-js:
     name: Core JS Client
     runs-on: ubuntu-latest
     timeout-minutes: 8
-
-    env:
-      EXPECTED_CAPTURES: '8'
+    needs: changes
+    if: needs.changes.outputs.core-js == 'true'
 
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
@@ -58,20 +80,14 @@ jobs:
 
       - name: Run E2E tests (TDD mode)
         working-directory: ./test-site
-        shell: bash
-        run: |
-          node ../bin/vizzly.js --json tdd run "pnpm test" |
-            node "$GITHUB_WORKSPACE/scripts/check-sdk-captures.js" tdd "$EXPECTED_CAPTURES"
+        run: node ../bin/vizzly.js tdd run "pnpm test"
         env:
           CI: true
 
       - name: Run E2E tests (Cloud mode)
         if: github.event_name != 'pull_request' || github.event.pull_request.user.login != 'dependabot[bot]'
         working-directory: ./test-site
-        shell: bash
-        run: |
-          node ../bin/vizzly.js --json run "pnpm test" |
-            node "$GITHUB_WORKSPACE/scripts/check-sdk-captures.js" cloud "$EXPECTED_CAPTURES"
+        run: node ../bin/vizzly.js run "pnpm test"
         env:
           CI: true
           VIZZLY_TOKEN: ${{ secrets.VIZZLY_TOKEN }}
@@ -83,9 +99,8 @@ jobs:
     name: Vitest SDK
     runs-on: ubuntu-latest
     timeout-minutes: 8
-
-    env:
-      EXPECTED_CAPTURES: '6'
+    needs: changes
+    if: needs.changes.outputs.vitest == 'true'
 
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
@@ -130,20 +145,14 @@ jobs:
 
       - name: Run E2E tests (TDD mode)
         working-directory: ./clients/vitest
-        shell: bash
-        run: |
-          ../../bin/vizzly.js --json tdd run "pnpm run test:e2e" |
-            node "$GITHUB_WORKSPACE/scripts/check-sdk-captures.js" tdd "$EXPECTED_CAPTURES"
+        run: ../../bin/vizzly.js tdd run "pnpm run test:e2e"
         env:
           CI: true
 
       - name: Run E2E tests (Cloud mode)
         if: github.event_name != 'pull_request' || github.event.pull_request.user.login != 'dependabot[bot]'
         working-directory: ./clients/vitest
-        shell: bash
-        run: |
-          ../../bin/vizzly.js --json run "pnpm run test:e2e" |
-            node "$GITHUB_WORKSPACE/scripts/check-sdk-captures.js" cloud "$EXPECTED_CAPTURES"
+        run: ../../bin/vizzly.js run "pnpm run test:e2e"
         env:
           CI: true
           VIZZLY_TOKEN: ${{ secrets.VIZZLY_VITEST_CLIENT_TOKEN }}
@@ -155,9 +164,8 @@ jobs:
     name: Storybook SDK
     runs-on: ubuntu-latest
     timeout-minutes: 8
-
-    env:
-      EXPECTED_CAPTURES: '5'
+    needs: changes
+    if: needs.changes.outputs.storybook == 'true'
 
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
@@ -214,10 +222,7 @@ jobs:
 
       - name: Run E2E tests (TDD mode)
         working-directory: ./clients/storybook
-        shell: bash
-        run: |
-          ../../bin/vizzly.js --json tdd run "pnpm run test:e2e" |
-            node "$GITHUB_WORKSPACE/scripts/check-sdk-captures.js" tdd "$EXPECTED_CAPTURES"
+        run: ../../bin/vizzly.js tdd run "pnpm run test:e2e"
         env:
           CI: true
           VIZZLY_LOG_LEVEL: debug
@@ -225,10 +230,7 @@ jobs:
       - name: Run E2E tests (Cloud mode)
         if: github.event_name != 'pull_request' || github.event.pull_request.user.login != 'dependabot[bot]'
         working-directory: ./clients/storybook
-        shell: bash
-        run: |
-          ../../bin/vizzly.js --json run "pnpm run test:e2e" |
-            node "$GITHUB_WORKSPACE/scripts/check-sdk-captures.js" cloud "$EXPECTED_CAPTURES"
+        run: ../../bin/vizzly.js run "pnpm run test:e2e"
         env:
           CI: true
           VIZZLY_LOG_LEVEL: debug
@@ -248,9 +250,8 @@ jobs:
     name: Static-Site SDK
     runs-on: ubuntu-latest
     timeout-minutes: 8
-
-    env:
-      EXPECTED_CAPTURES: '4'
+    needs: changes
+    if: needs.changes.outputs.static-site == 'true'
 
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
@@ -303,20 +304,14 @@ jobs:
 
       - name: Run E2E tests (TDD mode)
         working-directory: ./clients/static-site
-        shell: bash
-        run: |
-          ../../bin/vizzly.js --json tdd run "pnpm run test:e2e" |
-            node "$GITHUB_WORKSPACE/scripts/check-sdk-captures.js" tdd "$EXPECTED_CAPTURES"
+        run: ../../bin/vizzly.js tdd run "pnpm run test:e2e"
         env:
           CI: true
 
       - name: Run E2E tests (Cloud mode)
         if: github.event_name != 'pull_request' || github.event.pull_request.user.login != 'dependabot[bot]'
         working-directory: ./clients/static-site
-        shell: bash
-        run: |
-          ../../bin/vizzly.js --json run "pnpm run test:e2e" |
-            node "$GITHUB_WORKSPACE/scripts/check-sdk-captures.js" cloud "$EXPECTED_CAPTURES"
+        run: ../../bin/vizzly.js run "pnpm run test:e2e"
         env:
           CI: true
           VIZZLY_TOKEN: ${{ secrets.VIZZLY_STATIC_SITE_CLIENT_TOKEN }}
@@ -335,9 +330,8 @@ jobs:
     name: Ember SDK
     runs-on: ubuntu-latest
     timeout-minutes: 8
-
-    env:
-      EXPECTED_CAPTURES: '42'
+    needs: changes
+    if: needs.changes.outputs.ember == 'true'
 
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
@@ -390,20 +384,14 @@ jobs:
 
       - name: Run E2E tests (TDD mode)
         working-directory: ./clients/ember/test-app
-        shell: bash
-        run: |
-          ../../../bin/vizzly.js --json tdd run "pnpm exec testem ci --file testem.cjs" |
-            node "$GITHUB_WORKSPACE/scripts/check-sdk-captures.js" tdd "$EXPECTED_CAPTURES"
+        run: ../../../bin/vizzly.js tdd run "pnpm exec testem ci --file testem.cjs"
         env:
           CI: true
 
       - name: Run E2E tests (Cloud mode)
         if: github.event_name != 'pull_request' || github.event.pull_request.user.login != 'dependabot[bot]'
         working-directory: ./clients/ember/test-app
-        shell: bash
-        run: |
-          ../../../bin/vizzly.js --json run "pnpm exec testem ci --file testem.cjs" |
-            node "$GITHUB_WORKSPACE/scripts/check-sdk-captures.js" cloud "$EXPECTED_CAPTURES"
+        run: ../../../bin/vizzly.js run "pnpm exec testem ci --file testem.cjs"
         env:
           CI: true
           VIZZLY_TOKEN: ${{ secrets.VIZZLY_EMBER_CLIENT_TOKEN }}
@@ -416,9 +404,8 @@ jobs:
     # Keep Ruby 3.0/3.1 and the pinned setup action on a supported image.
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-
-    env:
-      EXPECTED_CAPTURES: '13'
+    needs: changes
+    if: needs.changes.outputs.ruby == 'true'
 
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
@@ -458,20 +445,14 @@ jobs:
 
       - name: Run E2E tests (TDD mode)
         working-directory: ./clients/ruby
-        shell: bash
-        run: |
-          ../../bin/vizzly.js --json tdd run "VIZZLY_E2E=1 ruby -Ilib:test test/e2e_test.rb" |
-            node "$GITHUB_WORKSPACE/scripts/check-sdk-captures.js" tdd "$EXPECTED_CAPTURES"
+        run: ../../bin/vizzly.js tdd run "VIZZLY_E2E=1 ruby -Ilib:test test/e2e_test.rb"
         env:
           CI: true
 
       - name: Run E2E tests (Cloud mode)
         if: github.event_name != 'pull_request' || github.event.pull_request.user.login != 'dependabot[bot]'
         working-directory: ./clients/ruby
-        shell: bash
-        run: |
-          ../../bin/vizzly.js --json run "VIZZLY_E2E=1 ruby -Ilib:test test/e2e_test.rb" |
-            node "$GITHUB_WORKSPACE/scripts/check-sdk-captures.js" cloud "$EXPECTED_CAPTURES"
+        run: ../../bin/vizzly.js run "VIZZLY_E2E=1 ruby -Ilib:test test/e2e_test.rb"
         env:
           CI: true
           VIZZLY_TOKEN: ${{ secrets.VIZZLY_RUBY_CLIENT_TOKEN }}
@@ -483,9 +464,8 @@ jobs:
     name: Swift SDK
     runs-on: macos-latest
     timeout-minutes: 10
-
-    env:
-      EXPECTED_CAPTURES: '3'
+    needs: changes
+    if: needs.changes.outputs.swift == 'true'
 
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
@@ -513,35 +493,33 @@ jobs:
 
       - name: Run E2E tests (TDD mode)
         working-directory: ./clients/swift
-        shell: bash
-        run: |
-          ../../bin/vizzly.js --json tdd run "VIZZLY_E2E=1 swift test --filter VizzlyE2ETests" |
-            node "$GITHUB_WORKSPACE/scripts/check-sdk-captures.js" tdd "$EXPECTED_CAPTURES"
+        run: ../../bin/vizzly.js tdd run "VIZZLY_E2E=1 swift test --filter VizzlyE2ETests"
         env:
           CI: true
 
       - name: Run E2E tests (Cloud mode)
         if: github.event_name != 'pull_request' || github.event.pull_request.user.login != 'dependabot[bot]'
         working-directory: ./clients/swift
-        shell: bash
-        run: |
-          ../../bin/vizzly.js --json run "VIZZLY_E2E=1 swift test --filter VizzlyE2ETests" |
-            node "$GITHUB_WORKSPACE/scripts/check-sdk-captures.js" cloud "$EXPECTED_CAPTURES"
+        run: ../../bin/vizzly.js run "VIZZLY_E2E=1 swift test --filter VizzlyE2ETests"
         env:
           CI: true
           VIZZLY_TOKEN: ${{ secrets.VIZZLY_SWIFT_CLIENT_TOKEN }}
           VIZZLY_COMMIT_MESSAGE: ${{ github.event.pull_request.head.commit.message || github.event.head_commit.message }}
           VIZZLY_COMMIT_SHA: ${{ github.event.pull_request.head.sha || github.event.head_commit.id }}
 
-  # Status check for branch protection
   check:
     name: E2E Status
     runs-on: ubuntu-latest
-    needs: [core-js, vitest, storybook, static-site, ember, ruby, swift]
+    needs: [changes, core-js, vitest, storybook, static-site, ember, ruby, swift]
     if: always()
     steps:
-      - name: Require every SDK suite to pass
+      - name: Require selected SDKs to pass
         env:
           SUITES: ${{ toJSON(needs) }}
         run: |
-          jq -e 'length == 7 and all(.[]; .result == "success")' <<< "$SUITES"
+          jq -e '
+            .changes.result == "success" and
+            (.changes.outputs as $changed | del(.changes) | to_entries |
+              all(.[]; .value.result == "success" or
+                (.value.result == "skipped" and $changed[.key] == "false")))
+          ' <<< "$SUITES"

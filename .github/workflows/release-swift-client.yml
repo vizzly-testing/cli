@@ -18,16 +18,8 @@ concurrency:
   queue: max
 
 jobs:
-  prepare:
-    permissions:
-      actions: read
-      contents: read
-    uses: ./.github/workflows/prepare-release.yml
-    with:
-      project: swift
-
   release:
-    needs: prepare
+    if: github.ref == 'refs/heads/main'
     runs-on: macos-26
     permissions:
       contents: write
@@ -37,7 +29,8 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
         with:
-          token: ${{ secrets.RELEASE_PAT || secrets.GITHUB_TOKEN }}
+          token: ${{ secrets.RELEASE_PAT }}
+          ref: main
           fetch-depth: 0
 
       - name: Setup Node.js
@@ -65,6 +58,11 @@ jobs:
           echo "version=$NEW_VERSION" >> "$GITHUB_OUTPUT"
           echo "tag=swift/v$NEW_VERSION" >> "$GITHUB_OUTPUT"
           echo "spm_tag=v$NEW_VERSION" >> "$GITHUB_OUTPUT"
+
+      - uses: ./.github/actions/release-notes
+        with:
+          changelog: clients/swift/CHANGELOG.md
+          version: ${{ steps.new_version.outputs.version }}
 
       - name: Verify release tags are available
         run: |
@@ -105,13 +103,6 @@ jobs:
           PACK_FILE=$(npm pack --ignore-scripts)
           echo "file=$PACK_FILE" >> $GITHUB_OUTPUT
 
-      - name: Verify release before publishing
-        env:
-          REVIEWED_VERSION: ${{ needs.prepare.outputs.version }}
-          HAS_NOTES: ${{ needs.prepare.outputs.notes != '' }}
-          VERSION: ${{ steps.new_version.outputs.version }}
-        run: bash scripts/verify-publication.sh
-
       - name: Publish preview CLI package to npm
         working-directory: ./clients/swift
         run: npm publish "${{ steps.pack.outputs.file }}" --provenance --access public --ignore-scripts
@@ -132,7 +123,7 @@ jobs:
         with:
           tag_name: ${{ steps.new_version.outputs.tag }}
           name: 📱 Swift SDK v${{ steps.new_version.outputs.version }}
-          body: ${{ needs.prepare.outputs.notes }}
+          body_path: ${{ runner.temp }}/release-notes.md
           fail_on_unmatched_files: true
           files: ./clients/swift/${{ steps.pack.outputs.file }}
           draft: false

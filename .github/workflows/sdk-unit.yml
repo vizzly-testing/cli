@@ -7,52 +7,27 @@ on:
     branches: [main]
 
 jobs:
-  # Detect which SDKs have changes
   changes:
+    name: Select SDK unit tests
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
     outputs:
-      ruby: ${{ steps.filter.outputs.ruby }}
-      storybook: ${{ steps.filter.outputs.storybook }}
-      static-site: ${{ steps.filter.outputs.static-site }}
-      vitest: ${{ steps.filter.outputs.vitest }}
-      swift: ${{ steps.filter.outputs.swift }}
-      ember: ${{ steps.filter.outputs.ember }}
+      ruby: ${{ github.event_name == 'push' || steps.filter.outputs.ruby }}
+      storybook: ${{ github.event_name == 'push' || steps.filter.outputs.storybook }}
+      static-site: ${{ github.event_name == 'push' || steps.filter.outputs.static-site }}
+      vitest: ${{ github.event_name == 'push' || steps.filter.outputs.vitest }}
+      swift: ${{ github.event_name == 'push' || steps.filter.outputs.swift }}
+      ember: ${{ github.event_name == 'push' || steps.filter.outputs.ember }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        if: github.event_name == 'pull_request'
       - uses: dorny/paths-filter@fbd0ab8f3e69293af611ebaee6363fc25e6d187d # v4
+        if: github.event_name == 'pull_request'
         id: filter
         with:
-          filters: |
-            ruby:
-              - 'clients/ruby/**'
-              - '.github/workflows/sdk-unit.yml'
-            storybook:
-              - 'package.json'
-              - 'pnpm-lock.yaml'
-              - 'pnpm-workspace.yaml'
-              - 'clients/storybook/**'
-              - '.github/workflows/sdk-unit.yml'
-            static-site:
-              - 'package.json'
-              - 'pnpm-lock.yaml'
-              - 'pnpm-workspace.yaml'
-              - 'clients/static-site/**'
-              - '.github/workflows/sdk-unit.yml'
-            vitest:
-              - 'package.json'
-              - 'pnpm-lock.yaml'
-              - 'pnpm-workspace.yaml'
-              - 'clients/vitest/**'
-              - '.github/workflows/sdk-unit.yml'
-            swift:
-              - 'clients/swift/**'
-              - '.github/workflows/sdk-unit.yml'
-            ember:
-              - 'package.json'
-              - 'pnpm-lock.yaml'
-              - 'pnpm-workspace.yaml'
-              - 'clients/ember/**'
-              - '.github/workflows/sdk-unit.yml'
+          filters: .github/test-paths.yml
 
   # Ruby SDK - runs on multiple Ruby versions
   ruby:
@@ -370,31 +345,13 @@ jobs:
     needs: [changes, ruby, storybook, static-site, vitest, swift, ember]
     if: always()
     steps:
-      - name: Check SDK unit tests
+      - name: Require selected SDKs to pass
+        env:
+          SUITES: ${{ toJSON(needs) }}
         run: |
-          # Only check jobs that were supposed to run
-          if [[ "${{ needs.changes.outputs.ruby }}" == "true" && "${{ needs.ruby.result }}" == "failure" ]]; then
-            echo "Ruby SDK tests failed"
-            exit 1
-          fi
-          if [[ "${{ needs.changes.outputs.storybook }}" == "true" && "${{ needs.storybook.result }}" == "failure" ]]; then
-            echo "Storybook SDK tests failed"
-            exit 1
-          fi
-          if [[ "${{ needs.changes.outputs.static-site }}" == "true" && "${{ needs.static-site.result }}" == "failure" ]]; then
-            echo "Static-Site SDK tests failed"
-            exit 1
-          fi
-          if [[ "${{ needs.changes.outputs.vitest }}" == "true" && "${{ needs.vitest.result }}" == "failure" ]]; then
-            echo "Vitest SDK tests failed"
-            exit 1
-          fi
-          if [[ "${{ needs.changes.outputs.swift }}" == "true" && "${{ needs.swift.result }}" == "failure" ]]; then
-            echo "Swift SDK tests failed"
-            exit 1
-          fi
-          if [[ "${{ needs.changes.outputs.ember }}" == "true" && "${{ needs.ember.result }}" == "failure" ]]; then
-            echo "Ember SDK tests failed"
-            exit 1
-          fi
-          echo "All SDK unit tests passed (or skipped)"
+          jq -e '
+            .changes.result == "success" and
+            (.changes.outputs as $changed | del(.changes) | to_entries |
+              all(.[]; .value.result == "success" or
+                (.value.result == "skipped" and $changed[.key] == "false")))
+          ' <<< "$SUITES"

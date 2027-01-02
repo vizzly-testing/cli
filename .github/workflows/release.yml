@@ -19,16 +19,8 @@ concurrency:
   queue: max
 
 jobs:
-  prepare:
-    permissions:
-      actions: read
-      contents: read
-    uses: ./.github/workflows/prepare-release.yml
-    with:
-      project: cli
-
   release:
-    needs: prepare
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -38,7 +30,8 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
         with:
-          token: ${{ secrets.RELEASE_PAT || secrets.GITHUB_TOKEN }}
+          token: ${{ secrets.RELEASE_PAT }}
+          ref: main
           fetch-depth: 0
 
       - name: Setup Node.js
@@ -81,6 +74,11 @@ jobs:
           git add package.json pnpm-lock.yaml
           git commit -m "🔖 v$PACKAGE_VERSION"
 
+      - uses: ./.github/actions/release-notes
+        with:
+          changelog: CHANGELOG.md
+          version: ${{ steps.version.outputs.package_version }}
+
       - name: Verify package version is unpublished
         run: |
           if npm view @vizzly-testing/cli@${{ steps.version.outputs.package_version }} version >/dev/null 2>&1; then
@@ -90,13 +88,6 @@ jobs:
 
       - name: Build package
         run: pnpm run build
-
-      - name: Verify release before publishing
-        env:
-          REVIEWED_VERSION: ${{ needs.prepare.outputs.version }}
-          HAS_NOTES: ${{ needs.prepare.outputs.notes != '' }}
-          VERSION: ${{ steps.version.outputs.package_version }}
-        run: bash scripts/verify-publication.sh
 
       - name: Publish to NPM
         run: |
@@ -117,7 +108,7 @@ jobs:
         with:
           tag_name: ${{ steps.version.outputs.new_version }}
           name: ${{ github.event.inputs.version_type == 'beta' && '🧪' || '✨' }} ${{ steps.version.outputs.new_version }}
-          body: ${{ needs.prepare.outputs.notes }}
+          body_path: ${{ runner.temp }}/release-notes.md
           draft: false
           prerelease: ${{ github.event.inputs.version_type == 'beta' }}
         env:

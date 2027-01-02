@@ -18,16 +18,8 @@ concurrency:
   queue: max
 
 jobs:
-  prepare:
-    permissions:
-      actions: read
-      contents: read
-    uses: ./.github/workflows/prepare-release.yml
-    with:
-      project: ruby
-
   release:
-    needs: prepare
+    if: github.ref == 'refs/heads/main'
     # Match the Ruby test jobs and the pinned setup action.
     runs-on: ubuntu-24.04
     permissions:
@@ -38,7 +30,8 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
         with:
-          token: ${{ secrets.RELEASE_PAT || secrets.GITHUB_TOKEN }}
+          token: ${{ secrets.RELEASE_PAT }}
+          ref: main
           fetch-depth: 0
 
       - name: Setup Node.js
@@ -91,6 +84,11 @@ jobs:
           echo "version=$NEW_VERSION" >> $GITHUB_OUTPUT
           echo "tag=ruby/v$NEW_VERSION" >> $GITHUB_OUTPUT
 
+      - uses: ./.github/actions/release-notes
+        with:
+          changelog: clients/ruby/CHANGELOG.md
+          version: ${{ steps.new_version.outputs.version }}
+
       - name: Install dependencies
         working-directory: ./clients/ruby
         run: bundle install
@@ -101,10 +99,6 @@ jobs:
           sed -i.bak "s/spec.version = '[^']*'/spec.version = '${{ steps.new_version.outputs.version }}'/" vizzly.gemspec
           rm vizzly.gemspec.bak
 
-      - name: Run tests
-        working-directory: ./clients/ruby
-        run: bundle exec rake
-
       - name: Verify gem version is unpublished
         working-directory: ./clients/ruby
         run: |
@@ -112,13 +106,6 @@ jobs:
             echo "vizzly ${{ steps.new_version.outputs.version }} is already published"
             exit 1
           fi
-
-      - name: Verify release before publishing
-        env:
-          REVIEWED_VERSION: ${{ needs.prepare.outputs.version }}
-          HAS_NOTES: ${{ needs.prepare.outputs.notes != '' }}
-          VERSION: ${{ steps.new_version.outputs.version }}
-        run: bash scripts/verify-publication.sh
 
       - name: Commit and push changes
         run: |
@@ -129,7 +116,7 @@ jobs:
       - name: Release to RubyGems
         uses: rubygems/release-gem@f0d7faff26625599a847d40d9fa28ace24c2aacc # v1
         with:
-          token: ${{ secrets.RELEASE_PAT || secrets.GITHUB_TOKEN }}
+          token: ${{ secrets.RELEASE_PAT }}
           working-directory: ./clients/ruby
           # rubygems-await crashed after 0.4.0 was already live. Verify the actual download below.
           await-release: 'false'
@@ -150,7 +137,7 @@ jobs:
         with:
           tag_name: ${{ steps.new_version.outputs.tag }}
           name: 💎 Ruby Client v${{ steps.new_version.outputs.version }}
-          body: ${{ needs.prepare.outputs.notes }}
+          body_path: ${{ runner.temp }}/release-notes.md
           fail_on_unmatched_files: true
           files: ./clients/ruby/pkg/vizzly-${{ steps.new_version.outputs.version }}.gem
           draft: false

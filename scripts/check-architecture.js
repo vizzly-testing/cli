@@ -21,6 +21,86 @@ function sourceFiles(directory) {
   });
 }
 
+// Allow named reads everywhere. Keep raw file operations scoped to their owners.
+let fileReads = new Set([
+  'access',
+  'close',
+  'constants',
+  'createReadStream',
+  'exists',
+  'fstat',
+  'glob',
+  'lstat',
+  'opendir',
+  'read',
+  'readdir',
+  'readFile',
+  'readlink',
+  'readv',
+  'realpath',
+  'stat',
+  'statfs',
+  'watch',
+  'watchFile',
+  'unwatchFile',
+]);
+let fileOperations = new Map([
+  [
+    'src/shared/artifact-files.js',
+    [
+      'mkdirSync',
+      'openSync',
+      'renameSync',
+      'rmSync',
+      'unlinkSync',
+      'writeFileSync',
+    ],
+  ],
+  ['src/shared/file-changes.js', ['mkdir', 'rename', 'rm', 'writeFile']],
+  // Checked reads need access to the open file descriptor.
+  ['src/shared/files.js', ['open']],
+  ['src/domains/previews/preview-archive.js', ['open']],
+  // Explicit API output and account storage have their own destination rules.
+  ['src/domains/api/api.commands.js', ['open', 'unlink']],
+  [
+    'src/domains/auth/token-store.js',
+    ['chmod', 'mkdir', 'rename', 'rm', 'writeFile'],
+  ],
+  // Directory lifecycle and staged report/comparison output.
+  ['src/domains/baselines/baseline-metadata.js', ['mkdirSync']],
+  ['src/domains/baselines/baseline.service.js', ['mkdirSync', 'rmSync']],
+  [
+    'src/domains/comparisons/comparison.service.js',
+    ['mkdtempSync', 'renameSync', 'rmSync'],
+  ],
+  [
+    'src/domains/reports/report.service.js',
+    ['mkdir', 'mkdtemp', 'renameSync', 'rm', 'writeFile'],
+  ],
+  ['src/domains/tdd/tdd-daemon.commands.js', ['mkdirSync', 'unlinkSync']],
+]);
+
+function checkFileImport(filename, source, node) {
+  if (!filename.startsWith('src/') || filename.endsWith('.test.js')) return;
+  if (!/^(node:)?fs(\/promises)?$/.test(source)) return;
+  let allowed = fileOperations.get(filename) ?? [];
+  // Namespace imports, re-exports and dynamic loads expose the whole module.
+  let names =
+    node.type === 'ImportDeclaration'
+      ? node.specifiers.map(({ imported }) => imported?.name ?? imported?.value)
+      : [undefined];
+  for (let name of names) {
+    if (
+      name &&
+      (fileReads.has(name.replace(/Sync$/, '')) || allowed.includes(name))
+    )
+      continue;
+    failures.push(
+      `${filename}: direct filesystem access (${name ?? source}). Use named reads or the checked helpers in src/shared/artifact-files.js.`
+    );
+  }
+}
+
 function moduleDependencies(filename) {
   let tree = parseSync(readFileSync(path.join(root, filename), 'utf8'), {
     babelrc: false,
@@ -43,6 +123,7 @@ function moduleDependencies(filename) {
       )
         ioCalls.push('fetch');
       if (node.source?.type === 'StringLiteral') {
+        checkFileImport(filename, node.source.value, node);
         imports.push(node.source.value);
       } else if (
         node.type === 'CallExpression' &&
@@ -51,6 +132,7 @@ function moduleDependencies(filename) {
             node.callee.name === 'require')) &&
         node.arguments[0]?.type === 'StringLiteral'
       ) {
+        checkFileImport(filename, node.arguments[0].value, node);
         imports.push(node.arguments[0].value);
       }
     },

@@ -140,3 +140,36 @@ test('the architecture command rejects hidden I/O, operation imports and browser
     assert.match(result.stderr, diagnostic);
   }
 });
+
+test('product code uses named reads and the checked artifact writer', async t => {
+  let good = await checkFixture(t, {
+    'src/shared/artifact-files.js':
+      "import { writeFileSync } from 'node:fs'; export let save = writeFileSync;",
+    'src/domains/example/save.js':
+      "import { readFile as read } from 'fs/promises'; import { save } from '../../shared/artifact-files.js';",
+    'src/domains/example/save.test.js':
+      "import { writeFile } from 'node:fs/promises';",
+  });
+  assert.equal(good.status, 0, good.stderr);
+
+  let files = {
+    'src/domains/example/save.js':
+      "import { writeFileSync as save } from 'node:fs';",
+    'src/adapters/example.js': "import * as fs from 'fs/promises';",
+    'src/shared/raw.js': "export { appendFile } from 'node:fs/promises';",
+    'src/shared/default.js': "import fs from 'fs';",
+    'src/shared/load.js': "await import('node:fs');",
+    'src/shared/require.js': "let fs = require('fs');",
+    'src/domains/reports/report.service.js':
+      "import { unlink } from 'node:fs/promises';",
+  };
+  let bad = await checkFixture(t, files);
+  assert.equal(bad.status, 1);
+  for (let file of Object.keys(files)) {
+    assert.ok(
+      bad.stderr.includes(`${file}: direct filesystem access`),
+      bad.stderr
+    );
+  }
+  assert.match(bad.stderr, /writeFileSync.*artifact-files/);
+});

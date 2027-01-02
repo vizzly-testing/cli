@@ -167,7 +167,11 @@ and conflict handling and uses the same path checks.
 
 Use `readContainedFile` for file requests from HTTP clients and the report
 store for comparison state. Use `file-changes.js` for planned setup edits.
-The architecture check flags direct filesystem writer imports in product code.
+The architecture check allows named filesystem reads in CLI source. It checks
+other filesystem imports against the specific operations each module owns.
+Use the checked helpers for new writes. Directory management, staging,
+credential storage and explicit API output have narrowly scoped exceptions
+in `scripts/check-architecture.js`. Tests can write their own fixtures.
 
 ## Respect the browser boundary
 

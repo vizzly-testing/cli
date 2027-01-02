@@ -12,7 +12,9 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -124,47 +126,82 @@ describe('Vitest Plugin Integration', () => {
       expect(config.test.env.VIZZLY_FAIL_ON_DIFF).toBeDefined();
     });
 
-    it('should pass failOnDiff from discovered server config', async () => {
-      let { vizzlyPlugin } = await import('../src/index.js');
-      let originalCwd = process.cwd();
-      let tempDir = mkdtempSync(resolve(tmpdir(), 'vizzly-vitest-'));
-      let originalServerUrl = process.env.VIZZLY_SERVER_URL;
-      let originalFailOnDiff = process.env.VIZZLY_FAIL_ON_DIFF;
+    it.each(['absent', 'linked', 'invalid'])(
+      'discovers parent URL and failOnDiff when child metadata is %s',
+      async state => {
+        let { vizzlyPlugin } = await import('../src/index.js');
+        let originalCwd = process.cwd();
+        let tempDir = mkdtempSync(resolve(tmpdir(), 'vizzly-vitest-'));
+        let originalHome = process.env.VIZZLY_HOME;
+        let originalServerUrl = process.env.VIZZLY_SERVER_URL;
+        let originalFailOnDiff = process.env.VIZZLY_FAIL_ON_DIFF;
 
-      delete process.env.VIZZLY_SERVER_URL;
-      delete process.env.VIZZLY_FAIL_ON_DIFF;
-      mkdirSync(resolve(tempDir, '.vizzly'));
-      writeFileSync(
-        resolve(tempDir, '.vizzly/server.json'),
-        JSON.stringify({ port: 47392, failOnDiff: true })
-      );
-
-      try {
-        process.chdir(tempDir);
-        let plugin = vizzlyPlugin();
-        let config = plugin.config({ test: {} }, { mode: 'test' });
-
-        expect(config.test.env.VIZZLY_SERVER_URL).toBe(
-          'http://localhost:47392'
+        delete process.env.VIZZLY_SERVER_URL;
+        delete process.env.VIZZLY_FAIL_ON_DIFF;
+        mkdirSync(resolve(tempDir, '.vizzly'));
+        writeFileSync(
+          resolve(tempDir, '.vizzly/server.json'),
+          JSON.stringify({ port: 47392, failOnDiff: true })
         );
-        expect(config.test.env.VIZZLY_FAIL_ON_DIFF).toBe('true');
-      } finally {
-        process.chdir(originalCwd);
-        rmSync(tempDir, { recursive: true, force: true });
 
-        if (originalServerUrl === undefined) {
-          delete process.env.VIZZLY_SERVER_URL;
-        } else {
-          process.env.VIZZLY_SERVER_URL = originalServerUrl;
-        }
+        try {
+          process.env.VIZZLY_HOME = resolve(tempDir, 'private');
+          mkdirSync(resolve(process.env.VIZZLY_HOME, 'capture'), {
+            recursive: true,
+          });
+          writeFileSync(
+            resolve(process.env.VIZZLY_HOME, 'capture', '47392.json'),
+            JSON.stringify({
+              project: realpathSync(tempDir),
+              token: 'c'.repeat(64),
+            }),
+            { mode: 0o600 }
+          );
+          let child = resolve(tempDir, 'child');
+          mkdirSync(resolve(child, '.vizzly'), { recursive: true });
+          let file = resolve(child, '.vizzly/server.json');
+          if (state === 'linked') {
+            let other = resolve(tempDir, 'other.json');
+            writeFileSync(
+              other,
+              JSON.stringify({ port: 4444, failOnDiff: false })
+            );
+            symlinkSync(other, file);
+          } else if (state === 'invalid') {
+            writeFileSync(
+              file,
+              JSON.stringify({ port: 65536, failOnDiff: false })
+            );
+          }
+          process.chdir(child);
+          let plugin = vizzlyPlugin();
+          let config = plugin.config({ test: {} }, { mode: 'test' });
 
-        if (originalFailOnDiff === undefined) {
-          delete process.env.VIZZLY_FAIL_ON_DIFF;
-        } else {
-          process.env.VIZZLY_FAIL_ON_DIFF = originalFailOnDiff;
+          expect(config.test.env.VIZZLY_SERVER_URL).toBe(
+            'http://localhost:47392'
+          );
+          expect(config.test.env.VIZZLY_FAIL_ON_DIFF).toBe('true');
+          expect(JSON.stringify(config)).not.toContain('c'.repeat(64));
+        } finally {
+          if (originalHome === undefined) delete process.env.VIZZLY_HOME;
+          else process.env.VIZZLY_HOME = originalHome;
+          process.chdir(originalCwd);
+          rmSync(tempDir, { recursive: true, force: true });
+
+          if (originalServerUrl === undefined) {
+            delete process.env.VIZZLY_SERVER_URL;
+          } else {
+            process.env.VIZZLY_SERVER_URL = originalServerUrl;
+          }
+
+          if (originalFailOnDiff === undefined) {
+            delete process.env.VIZZLY_FAIL_ON_DIFF;
+          } else {
+            process.env.VIZZLY_FAIL_ON_DIFF = originalFailOnDiff;
+          }
         }
       }
-    });
+    );
   });
 
   describe('Custom Matcher', () => {

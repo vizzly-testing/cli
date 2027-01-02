@@ -9,6 +9,7 @@ import ComparisonDetailView from './domains/review/comparison-detail-view.jsx';
 import ComparisonsView from './domains/review/comparisons-view.jsx';
 import { useReportData } from './domains/review/review.queries.js';
 import Layout from './layout/layout.jsx';
+import { useSSEState } from './services/use-sse.js';
 
 function LoadingState() {
   return (
@@ -44,6 +45,7 @@ function ErrorState({ error, onRetry }) {
 
 export default function AppRouter() {
   const [location, setLocation] = useLocation();
+  let { captureWarning } = useSSEState();
 
   // Settings and Builds can load independently without report-data polling/fetching
   const isManagementRoute = location === '/settings' || location === '/builds';
@@ -104,34 +106,41 @@ export default function AppRouter() {
     );
   }
 
-  // Waiting for screenshots state (but not for management routes)
-  // Now wrapped in Layout so users can still navigate
-  if (!reportData && !isManagementRoute) {
+  let warning = captureWarning && (
+    <div
+      role="alert"
+      className="mb-6 flex gap-3 rounded-xl border border-[var(--accent-warning)] bg-[var(--accent-warning-muted)] p-4"
+    >
+      <ExclamationTriangleIcon
+        aria-hidden="true"
+        className="h-5 w-5 shrink-0 text-[var(--accent-warning)]"
+      />
+      <div>
+        <h2 className="font-semibold">Screenshot capture incomplete</h2>
+        <p className="mt-1 whitespace-pre-line text-sm leading-relaxed">
+          {captureWarning}
+        </p>
+      </div>
+    </div>
+  );
+
+  if (
+    !isManagementRoute &&
+    (!reportData || (captureWarning && !reportData.comparisons?.length))
+  ) {
     return (
       <Layout
         currentView={currentView}
         onNavigate={navigateTo}
         loading={isLoading}
       >
-        <WaitingForScreenshots />
+        {warning || <WaitingForScreenshots />}
       </Layout>
     );
   }
 
   // Fullscreen comparison view - no layout wrapper
-  // If no report data, redirect to home (with layout) instead of showing orphaned waiting state
   if (isComparisonRoute) {
-    if (!reportData) {
-      return (
-        <Layout
-          currentView="comparisons"
-          onNavigate={navigateTo}
-          loading={isLoading}
-        >
-          <WaitingForScreenshots />
-        </Layout>
-      );
-    }
     return (
       <Switch>
         <Route path="/comparison/:id">
@@ -148,6 +157,7 @@ export default function AppRouter() {
       onNavigate={navigateTo}
       loading={isLoading}
     >
+      {warning}
       <Switch>
         <Route path="/stats">
           {reportData ? <StatsView /> : <WaitingForScreenshots />}

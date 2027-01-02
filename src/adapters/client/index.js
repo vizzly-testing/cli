@@ -3,10 +3,10 @@
  * @description Thin client for test runners - minimal API for taking screenshots
  */
 
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { request as httpRequest } from 'node:http';
 import { request as httpsRequest } from 'node:https';
-import { dirname, join, parse } from 'node:path';
+import { dirname, join, parse, resolve } from 'node:path';
 import {
   getBuildId,
   getServerUrl,
@@ -15,12 +15,21 @@ import {
 } from '../../domains/config/environment.js';
 import { serializeScreenshotRequest } from '../../domains/screenshots/screenshot.serializers.js';
 import { normalizeScreenshotOptions } from '../../domains/screenshots/screenshot-options.js';
+import { createArtifactFiles } from '../../shared/artifact-files.js';
+
+import {
+  readCaptureToken,
+  verifyCaptureServer,
+} from '../../shared/capture-session.js';
+
+export { captureProcessEnv } from '../../shared/capture-environment.js';
 
 // Internal client state
 let currentClient = null;
-let currentServerUrl = null;
+let currentServer = null;
 let isDisabled = false;
 let currentFailOnDiff = false;
+let warnedAboutDiscovery = false;
 
 // Default timeout for screenshot requests (30 seconds)
 let DEFAULT_TIMEOUT_MS = 30000;
@@ -66,7 +75,7 @@ function isVizzlyDisabled() {
 function disableVizzly() {
   isDisabled = true;
   currentClient = null;
-  currentServerUrl = null;
+  currentServer = null;
 }
 
 /**
@@ -76,14 +85,14 @@ function disableVizzly() {
  * @returns {string|null} Server URL if found
  */
 export function autoDiscoverTddServer(startDir, deps = {}) {
-  let {
-    exists = existsSync,
-    readFile = readFileSync,
-    env = process.env,
-  } = deps;
+  return findServerHint(startDir, deps)?.url ?? null;
+}
+
+function findServerHint(startDir, deps = {}) {
+  let { exists = existsSync, readFile, env = process.env } = deps;
   try {
     // Look for .vizzly/server.json in current directory and parent directories
-    let currentDir = startDir || process.cwd();
+    let currentDir = resolve(startDir || process.cwd());
     let root = parse(currentDir).root;
 
     while (currentDir !== root) {
@@ -91,12 +100,26 @@ export function autoDiscoverTddServer(startDir, deps = {}) {
 
       if (exists(serverJsonPath)) {
         try {
-          let serverInfo = JSON.parse(readFile(serverJsonPath, 'utf8'));
-          if (serverInfo.port) {
-            let url = `http://localhost:${serverInfo.port}`;
-            currentFailOnDiff =
-              getEnvFailOnDiff(env) || Boolean(serverInfo.failOnDiff);
-            return url;
+          let read = readFile ?? createArtifactFiles(currentDir).readFileSync;
+          let serverInfo = JSON.parse(read(serverJsonPath, 'utf8'));
+          let { port } = serverInfo;
+          if (
+            (typeof port === 'string' || typeof port === 'number') &&
+            /^\d{1,5}$/.test(String(port)) &&
+            Number(port) > 0 &&
+            Number(port) <= 65535
+          ) {
+            let token = readCaptureToken(Number(port), currentDir);
+            // A valid port marks this project's server. Never send its screenshots
+            // to a different project when this session is missing or stale.
+            if (!token) return { unverified: true };
+            let url = `http://localhost:${Number(port)}`;
+            return {
+              url,
+              token,
+              failOnDiff:
+                getEnvFailOnDiff(env) || serverInfo.failOnDiff === true,
+            };
           }
         } catch {
           // Invalid JSON, continue searching
@@ -111,35 +134,62 @@ export function autoDiscoverTddServer(startDir, deps = {}) {
   }
 }
 
-/**
- * Get the current client instance
- * @private
- */
-function getClient() {
-  if (isVizzlyDisabled()) {
-    return null;
+function unverifiedServer() {
+  if (!warnedAboutDiscovery && shouldLogClient('error')) {
+    console.error(
+      '[vizzly] Screenshot capture unavailable. Could not verify the local TDD server. ' +
+        'Update @vizzly-testing/cli in this project, then restart the TDD server and rerun your tests.'
+    );
+    warnedAboutDiscovery = true;
   }
+  return null;
+}
 
+// An explicit custom endpoint is a user choice. A checkout can only suggest
+// a port, and must match the project registered by the running CLI.
+export function resolveCaptureServer({
+  serverUrl = getServerUrl(),
+  startDir,
+} = {}) {
+  let hint = serverUrl ? null : findServerHint(startDir);
+  if (hint?.unverified) return unverifiedServer();
+  let url = serverUrl || hint?.url;
+  if (!url) return null;
+  let parsed = new URL(url);
+  let local =
+    parsed.protocol === 'http:' &&
+    ['localhost', '127.0.0.1'].includes(parsed.hostname);
+  let port = Number(parsed.port || 80);
+  let inherited = local && url === getServerUrl();
+  let token =
+    hint?.token ||
+    (inherited && process.env.VIZZLY_CAPTURE_TOKEN) ||
+    (local && readCaptureToken(port));
+  if (inherited && !token) return unverifiedServer();
+  let target = token ? `http://127.0.0.1:${port}` : url;
+  let headers = () => (token ? verifyCaptureServer(target, token) : {});
+  return {
+    url,
+    failOnDiff: hint?.failOnDiff ?? getEnvFailOnDiff(),
+    async verify() {
+      await headers();
+    },
+    async post(path, body, timeoutMs = DEFAULT_TIMEOUT_MS) {
+      if (!['/screenshot', '/flush'].includes(path))
+        throw new Error('Invalid capture path');
+      return httpPost(target + path, body, timeoutMs, await headers());
+    },
+  };
+}
+
+function getClient() {
+  if (isVizzlyDisabled()) return null;
   if (!currentClient) {
-    let serverUrl = getServerUrl();
-    currentFailOnDiff = getEnvFailOnDiff();
-
-    // Auto-detect local TDD server and enable Vizzly if TDD server is found
-    if (!serverUrl) {
-      serverUrl = autoDiscoverTddServer();
-      if (serverUrl) {
-        // Automatically enable Vizzly when TDD server is detected
-        setVizzlyEnabled(true);
-      }
-    }
-
-    // If we have a server URL, create the client (regardless of initial enabled state)
-    if (serverUrl) {
-      currentServerUrl = serverUrl;
-      currentClient = createSimpleClient(serverUrl, {
-        failOnDiff: currentFailOnDiff,
-      });
-    }
+    currentServer = resolveCaptureServer();
+    if (!currentServer) return null;
+    if (!getServerUrl()) setVizzlyEnabled(true);
+    currentFailOnDiff = currentServer.failOnDiff;
+    currentClient = createSimpleClient(currentServer, currentFailOnDiff);
   }
   return currentClient;
 }
@@ -152,7 +202,7 @@ function getClient() {
  * @param {number} timeoutMs - Request timeout in milliseconds
  * @returns {Promise<{status: number, json: any}>} Response status and parsed JSON body
  */
-function httpPost(url, body, timeoutMs) {
+function httpPost(url, body, timeoutMs, headers) {
   return new Promise((resolve, reject) => {
     let parsedUrl = new URL(url);
     let data = JSON.stringify(body);
@@ -166,6 +216,7 @@ function httpPost(url, body, timeoutMs) {
         path: parsedUrl.pathname,
         method: 'POST',
         headers: {
+          ...headers,
           'Content-Type': 'application/json',
           'Content-Length': Buffer.byteLength(data),
           Connection: 'close',
@@ -208,8 +259,8 @@ function httpPost(url, body, timeoutMs) {
  * Create a simple HTTP client for screenshots
  * @private
  */
-function createSimpleClient(serverUrl, clientOptions = {}) {
-  let { failOnDiff = false } = clientOptions;
+function createSimpleClient(server, failOnDiff) {
+  let serverUrl = server.url;
 
   return {
     async screenshot(name, imageBuffer, options = {}) {
@@ -234,8 +285,8 @@ function createSimpleClient(serverUrl, clientOptions = {}) {
           normalizedOptions
         );
         let httpStart = Date.now();
-        let { status, json } = await httpPost(
-          `${serverUrl}/screenshot`,
+        let { status, json } = await server.post(
+          '/screenshot',
           screenshotData,
           requestTimeout
         );
@@ -334,8 +385,8 @@ function createSimpleClient(serverUrl, clientOptions = {}) {
     async flush() {
       // Call the /flush endpoint to signal test completion and trigger summary output
       try {
-        let { status, json } = await httpPost(
-          `${serverUrl}/flush`,
+        let { status, json } = await server.post(
+          '/flush',
           {},
           DEFAULT_TIMEOUT_MS
         );
@@ -445,16 +496,14 @@ export function configure(config = {}) {
   }
 
   if ('serverUrl' in config) {
-    currentServerUrl = config.serverUrl || null;
-    currentClient = config.serverUrl
-      ? createSimpleClient(config.serverUrl, {
-          failOnDiff: currentFailOnDiff,
-        })
+    currentServer = config.serverUrl
+      ? resolveCaptureServer({ serverUrl: config.serverUrl })
       : null;
-  } else if ('failOnDiff' in config && currentClient && currentServerUrl) {
-    currentClient = createSimpleClient(currentServerUrl, {
-      failOnDiff: currentFailOnDiff,
-    });
+  }
+  if ('serverUrl' in config || 'failOnDiff' in config) {
+    currentClient = currentServer
+      ? createSimpleClient(currentServer, currentFailOnDiff)
+      : null;
   }
 
   if (typeof config.enabled === 'boolean') {
@@ -483,7 +532,7 @@ export function getVizzlyInfo() {
   let client = getClient();
   return {
     enabled: !isVizzlyDisabled(),
-    serverUrl: currentServerUrl || getServerUrl() || null,
+    serverUrl: currentServer?.url || getServerUrl() || null,
     ready: !isVizzlyDisabled() && client !== null,
     buildId: getBuildId() || null,
     tddMode: isTddMode(),

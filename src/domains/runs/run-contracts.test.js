@@ -21,6 +21,31 @@ import {
 } from './run-environment.js';
 
 describe('test-runner/core', () => {
+  it('keeps upload credentials out of enabled and disabled test environments', () => {
+    let baseEnv = {
+      VIZZLY_TOKEN: 'fixture',
+      VIZZLY_API_KEY: 'fixture',
+      TEST_RUNNER_VIZZLY_TOKEN: 'fixture',
+      SIMCTL_CHILD_VIZZLY_API_KEY: 'fixture',
+      VIZZLY_CAPTURE_TOKEN: 'old',
+      VizzLY_tOKen: 'fixture',
+      PATH: '/usr/bin',
+    };
+    for (let env of [
+      buildTestEnv({ port: 3000, buildId: 'build', baseEnv }),
+      buildDisabledEnv(baseEnv),
+    ]) {
+      assert.equal(env.VIZZLY_TOKEN, undefined);
+      assert.equal(env.VIZZLY_API_KEY, undefined);
+      assert.equal(env.VizzLY_tOKen, undefined);
+      assert.equal(env.VIZZLY_CAPTURE_TOKEN, undefined);
+      assert.equal(env.TEST_RUNNER_VIZZLY_TOKEN, undefined);
+      assert.equal(env.SIMCTL_CHILD_VIZZLY_API_KEY, undefined);
+      assert.equal(env.PATH, baseEnv.PATH);
+    }
+    assert.equal(baseEnv.VIZZLY_TOKEN, 'fixture');
+  });
+
   describe('buildTestEnv', () => {
     it('builds environment with all required variables', () => {
       let env = buildTestEnv({

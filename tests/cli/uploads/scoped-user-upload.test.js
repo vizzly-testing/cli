@@ -177,7 +177,7 @@ test('a write-only user run captures screenshots and finalizes with the same log
     join(f.cwd, 'capture.js'),
     `
     let response = await fetch(process.env.VIZZLY_SERVER_URL + '/screenshot', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'x-vizzly-capture': process.env.VIZZLY_CAPTURE_TOKEN },
       body: JSON.stringify({ name: 'User run capture', image: '${image}', type: 'base64' })
     });
     if (!response.ok) throw new Error(await response.text());

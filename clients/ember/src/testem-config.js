@@ -7,9 +7,9 @@
  * @module @vizzly-testing/ember/testem
  */
 
-import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { writePlaywrightConfig } from './playwright-config.js';
 
 /**
  * Browser name mappings from user-friendly names to Vizzly launchers
@@ -71,26 +71,6 @@ function createLaunchers() {
       protocol: 'browser',
     },
   };
-}
-
-/**
- * Write Playwright options to config file for the launcher to read
- * @param {Object} options - Playwright launch options
- */
-function writePlaywrightConfig(options) {
-  let vizzlyDir = join(process.cwd(), '.vizzly');
-  let configPath = join(vizzlyDir, 'playwright.json');
-
-  if (!options || Object.keys(options).length === 0) {
-    rmSync(configPath, { force: true });
-    return;
-  }
-
-  if (!existsSync(vizzlyDir)) {
-    mkdirSync(vizzlyDir, { recursive: true });
-  }
-
-  writeFileSync(configPath, JSON.stringify(options, null, 2));
 }
 
 /**

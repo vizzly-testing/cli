@@ -3,17 +3,7 @@
  * Pure functions for screenshot operations
  */
 
-let vizzlyScreenshot;
-
-// Dynamically import to avoid issues in test environment
-try {
-  let module = await import('@vizzly-testing/cli/client');
-  vizzlyScreenshot = module.vizzlyScreenshot;
-} catch (error) {
-  console.warn('Warning: Could not import Vizzly client SDK:', error.message);
-  // Mock for testing
-  vizzlyScreenshot = async () => {};
-}
+import { vizzlyScreenshot } from '@vizzly-testing/cli/client';
 
 /**
  * Generate screenshot name from page path
@@ -138,5 +128,7 @@ export async function captureAndSendScreenshot(
     vizzlyOptions.requestTimeout = screenshotOptions.requestTimeout;
   }
 
-  await sendScreenshot(name, screenshot, vizzlyOptions);
+  let receipt = await sendScreenshot(name, screenshot, vizzlyOptions);
+  if (receipt === null)
+    throw new Error(`Vizzly did not accept screenshot "${name}"`);
 }

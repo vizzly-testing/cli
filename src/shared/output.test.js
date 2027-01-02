@@ -1,4 +1,7 @@
 import assert from 'node:assert';
+import { linkSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { afterEach, beforeEach, describe, it, mock } from 'node:test';
 import {
   badge,
@@ -43,6 +46,20 @@ describe('Output - TUI Helpers', () => {
     consoleLogMock.mock.restore();
     consoleErrorMock.mock.restore();
     reset();
+  });
+
+  it('stops appending when a log file becomes shared', t => {
+    let dir = mkdtempSync(join(tmpdir(), 'vizzly-logs-'));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    let logFile = join(dir, 'run.log');
+    configure({ logFile });
+    success('first message');
+    let before = readFileSync(logFile, 'utf8');
+    assert.match(before, /first message/);
+    let alias = join(dir, 'alias.log');
+    linkSync(logFile, alias);
+    success('second message');
+    assert.equal(readFileSync(alias, 'utf8'), before);
   });
 
   describe('header', () => {

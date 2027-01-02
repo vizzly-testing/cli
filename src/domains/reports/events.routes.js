@@ -201,6 +201,10 @@ export function createEventsRouter(context) {
       'X-Accel-Buffering': 'no', // Disable nginx buffering
     });
 
+    let unsubscribe = context?.onCaptureWarning?.(message =>
+      sendEvent(res, 'captureWarning', message)
+    );
+
     // Send initial full data immediately
     let lastSentData = readReportData({ reportDataPath, baselineMetadataPath });
     if (lastSentData) {
@@ -263,6 +267,7 @@ export function createEventsRouter(context) {
         debounceTimer = null;
       }
       timers.clearInterval(heartbeatInterval);
+      unsubscribe?.();
       cleanupReportWatcher();
     };
 

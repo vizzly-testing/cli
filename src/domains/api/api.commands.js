@@ -6,6 +6,10 @@ import { open, readFile, unlink } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
+import {
+  assertArtifactFile,
+  filesystemRoot,
+} from '../../shared/artifact-files.js';
 import * as defaultOutput from '../../shared/output.js';
 import { createApiClient as defaultCreateApiClient } from '../auth/cloud-client.js';
 import { resolveCredential } from '../auth/credential.service.js';
@@ -208,7 +212,8 @@ export async function apiCommand(
     });
     if (options.output) {
       let path = resolve(options.output);
-      let file = await open(path, 'wx');
+      assertArtifactFile(filesystemRoot(path), path);
+      let file = await open(path, 'wx', 0o600);
       try {
         await pipeline(
           response.body || Readable.from([]),

@@ -4,6 +4,24 @@
  * @module @vizzly-testing/cli/client
  */
 
+export function captureProcessEnv(
+  baseEnv?: NodeJS.ProcessEnv
+): NodeJS.ProcessEnv;
+
+export function resolveCaptureServer(options?: {
+  serverUrl?: string | null;
+  startDir?: string;
+}): {
+  url: string;
+  failOnDiff: boolean;
+  verify(): Promise<void>;
+  post(
+    path: '/screenshot' | '/flush',
+    body: object,
+    timeoutMs?: number
+  ): Promise<{ status: number; json: unknown }>;
+} | null;
+
 export type ClientLogLevel = 'debug' | 'info' | 'warn' | 'error';
 
 export const LOG_LEVELS: Readonly<Record<ClientLogLevel, number>>;

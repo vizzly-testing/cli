@@ -46,6 +46,9 @@ test('SDK starts one real capture server, delivers capture events, and closes it
     assert.equal(denied.status, 403);
     await denied.text();
   }
+  let anonymous = await fetch(`${server.url}/screenshot`, { method: 'POST' });
+  assert.equal(anonymous.status, 401);
+  await anonymous.text();
   await sdk.screenshot('homepage', image, {
     buildId: 'sdk-build',
     threshold: 0,

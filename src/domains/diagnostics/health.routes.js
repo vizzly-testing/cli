@@ -17,6 +17,7 @@ import { createReportStore } from '../reports/report-store.js';
 export function createHealthRouter({
   port,
   screenshotHandler,
+  getCaptureWarning,
   workingDir = process.cwd(),
 }) {
   let reports = createReportStore(workingDir);
@@ -35,6 +36,7 @@ export function createHealthRouter({
 
     sendSuccess(res, {
       status: 'ok',
+      captureWarning: getCaptureWarning?.(),
       port,
       uptime: process.uptime(),
       pid: process.pid,

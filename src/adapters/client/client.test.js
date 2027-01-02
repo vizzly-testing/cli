@@ -1,5 +1,12 @@
 import assert from 'node:assert';
-import { mkdtemp, rm } from 'node:fs/promises';
+import {
+  mkdir,
+  mkdtemp,
+  realpath,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -18,6 +25,7 @@ import {
   getVizzlyInfo,
   isVizzlyReady,
   LOG_LEVELS,
+  resolveCaptureServer,
   setEnabled,
   shouldLogClient,
   vizzlyFlush,
@@ -151,9 +159,30 @@ describe('client/index', () => {
     });
   });
 
-  describe('autoDiscoverTddServer (pure function with DI)', () => {
+  describe('local capture discovery', () => {
     afterEach(() => {
       delete process.env.VIZZLY_FAIL_ON_DIFF;
+    });
+
+    it('accepts only local port numbers in direct discovery files', async t => {
+      let root = await mkdtemp(join(tmpdir(), 'vizzly-discovery-'));
+      t.after(() => rm(root, { recursive: true, force: true }));
+      let project = join(root, 'project');
+      let directory = join(project, '.vizzly');
+      await mkdir(directory, { recursive: true });
+      for (let port of ['bad-port', 0, 65536, [1234], -1, '1.2']) {
+        await writeFile(
+          join(directory, 'server.json'),
+          JSON.stringify({ port })
+        );
+        assert.equal(autoDiscoverTddServer(project), null);
+      }
+      await writeFile(join(directory, 'server.json'), '{"port":"47392"}');
+      assert.equal(autoDiscoverTddServer(project), null);
+      let other = join(root, 'other');
+      await mkdir(other);
+      await symlink(directory, join(other, '.vizzly'), 'junction');
+      assert.equal(autoDiscoverTddServer(other), null);
     });
 
     it('returns null when no server.json exists', () => {
@@ -170,58 +199,42 @@ describe('client/index', () => {
       assert.strictEqual(result, null);
     });
 
-    it('finds server.json in current directory', () => {
-      let mockExists = path => path === '/project/.vizzly/server.json';
-      let mockReadFile = () => JSON.stringify({ port: 47392 });
-
-      let result = autoDiscoverTddServer('/project', {
-        exists: mockExists,
-        readFile: mockReadFile,
+    it('binds discovery and failOnDiff to a private record for this project', async t => {
+      let root = await mkdtemp(join(tmpdir(), 'vizzly-session-'));
+      t.after(() => rm(root, { recursive: true, force: true }));
+      process.env.VIZZLY_HOME = join(root, 'private');
+      let project = join(root, 'project');
+      let nested = join(project, 'tests', 'unit');
+      let marker = join(project, '.vizzly', 'server.json');
+      let capture = join(process.env.VIZZLY_HOME, 'capture');
+      await mkdir(capture, { recursive: true });
+      await mkdir(nested, { recursive: true });
+      await mkdir(join(project, '.vizzly'));
+      await writeFile(
+        marker,
+        JSON.stringify({ port: 47392, failOnDiff: false })
+      );
+      let session = join(capture, '47392.json');
+      let token = 'a'.repeat(64);
+      await writeFile(session, JSON.stringify({ project: root, token }), {
+        mode: 0o600,
       });
-
-      assert.strictEqual(result, 'http://localhost:47392');
-    });
-
-    it('lets VIZZLY_FAIL_ON_DIFF override server.json defaults', () => {
-      let mockExists = path => path === '/project/.vizzly/server.json';
-      let mockReadFile = () =>
-        JSON.stringify({ port: 12345, failOnDiff: false });
-
-      let result = autoDiscoverTddServer('/project/tests/unit', {
-        exists: mockExists,
-        readFile: mockReadFile,
-        env: { VIZZLY_FAIL_ON_DIFF: 'true' },
-      });
-
-      assert.strictEqual(result, 'http://localhost:12345');
-    });
-
-    it('lets explicit configure failOnDiff false override discovered server config', async () => {
-      let mockExists = path => path === '/project/.vizzly/server.json';
-      let mockReadFile = () =>
-        JSON.stringify({ port: 12345, failOnDiff: true });
-
-      let result = autoDiscoverTddServer('/project/tests/unit', {
-        exists: mockExists,
-        readFile: mockReadFile,
-      });
-
-      configure({ serverUrl: result, failOnDiff: false });
-
-      let info = getVizzlyInfo();
-      assert.strictEqual(info.failOnDiff, false);
-    });
-
-    it('finds server.json in parent directory', () => {
-      let mockExists = path => path === '/project/.vizzly/server.json';
-      let mockReadFile = () => JSON.stringify({ port: 12345 });
-
-      let result = autoDiscoverTddServer('/project/tests/unit', {
-        exists: mockExists,
-        readFile: mockReadFile,
-      });
-
-      assert.strictEqual(result, 'http://localhost:12345');
+      assert.equal(autoDiscoverTddServer(nested), null);
+      await writeFile(
+        session,
+        JSON.stringify({ project: await realpath(project), token })
+      );
+      let url = 'http://localhost:47392';
+      assert.equal(autoDiscoverTddServer(project), url);
+      assert.equal(autoDiscoverTddServer(nested), url);
+      process.env.VIZZLY_FAIL_ON_DIFF = 'true';
+      assert.equal(resolveCaptureServer({ startDir: nested }).failOnDiff, true);
+      await mkdir(join(nested, '.vizzly'));
+      await writeFile(join(nested, '.vizzly', 'server.json'), '{"port":47393}');
+      assert.equal(autoDiscoverTddServer(nested), null);
+      configure({ serverUrl: url, failOnDiff: false });
+      assert.equal(getVizzlyInfo().failOnDiff, false);
+      assert.ok(!JSON.stringify(getVizzlyInfo()).includes(token));
     });
 
     it('returns null for invalid JSON', () => {
@@ -637,17 +650,6 @@ describe('client/index httpPost integration tests', () => {
   });
 
   it('handles 422 TDD mode visual diff gracefully', async () => {
-    // Point to the TDD diff endpoint
-    configure({
-      enabled: true,
-      serverUrl: `http://127.0.0.1:${serverPort}/screenshot-tdd-diff`.replace(
-        '/screenshot',
-        ''
-      ),
-    });
-
-    // Need to reconfigure to actually hit the different endpoint
-    // Actually, let's use a different approach - modify what endpoint we hit
     await closeServer(server);
     requests = [];
 

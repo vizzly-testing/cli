@@ -14,7 +14,10 @@ function localOrigin(req) {
 export function corsMiddleware(req, res, pathname) {
   let origin = req.headers.origin;
   let fetchSite = req.headers['sec-fetch-site'];
-  let captureRoute = pathname === '/screenshot' || pathname === '/flush';
+  let captureRoute =
+    pathname === '/__vizzly/capture' ||
+    pathname === '/screenshot' ||
+    pathname === '/flush';
 
   if (
     (captureRoute && (origin || fetchSite)) ||

@@ -1,5 +1,13 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
@@ -12,12 +20,43 @@ import {
   parseRuntimeEvents,
   parseSchemes,
   readPngMetadata,
+  runPreviewCapture,
+  saveManifest,
   schemeBuildsApplication,
   selectBootedIOSSimulator,
   selectPreviewDescriptors,
   selectScheme,
   xcodeArguments,
 } from '../src/preview-runner.js';
+
+it('refuses linked output parents before staging previews or running Xcode', async t => {
+  let root = await mkdtemp(join(tmpdir(), 'vizzly-swift-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  let other = join(root, 'other');
+  await mkdir(other);
+  await symlink(other, join(root, '.vizzly'), 'junction');
+  await assert.rejects(
+    runPreviewCapture({
+      container: join(root, 'Fixture.xcodeproj'),
+      outputPath: join(root, '.vizzly', 'nested', 'previews'),
+    }),
+    /linked directory/
+  );
+  assert.deepEqual(await readdir(other), []);
+});
+
+it('replaces a linked manifest without writing through it after upload', async t => {
+  let outputPath = await mkdtemp(join(tmpdir(), 'vizzly-manifest-'));
+  t.after(() => rm(outputPath, { recursive: true, force: true }));
+  let original = join(outputPath, 'original');
+  let target = join(outputPath, 'manifest.json');
+  await writeFile(original, 'unchanged');
+  await symlink(original, target);
+  let manifest = { outputPath, upload: { count: 2 } };
+  await saveManifest(manifest);
+  assert.equal(await readFile(original, 'utf8'), 'unchanged');
+  assert.deepEqual(JSON.parse(await readFile(target, 'utf8')), manifest);
+});
 
 let simulatorList = JSON.stringify({
   devices: {

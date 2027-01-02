@@ -91,6 +91,7 @@ for (let scenario of ['disabled', 'tdd', 'tdd-run', 'cloud']) {
       ...process.env,
       VIZZLY_HOME: join(workingDir, 'home'),
       VIZZLY_SERVER_URL: serverUrl,
+      VIZZLY_CAPTURE_TOKEN: server?.getCaptureToken() ?? '',
       VIZZLY_BUILD_ID: buildId,
       VIZZLY_FAIL_ON_DIFF: 'true',
       TEST_SCENARIO: scenario,

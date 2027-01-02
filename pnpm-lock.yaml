@@ -3150,7 +3150,7 @@ packages:
     engines: {node: ^22.18.0 || >=24.0.0}
     hasBin: true
     peerDependencies:
-      '@vizzly-testing/cli': '>=0.12.0'
+      '@vizzly-testing/cli': '>=0.42.0'
 
   '@vizzly-testing/honeydiff@0.17.0':
     resolution: {integrity: sha512-J+ASzb9J327NQWgRaQGN9lIXharjnBtJ/+f/iszOg+zZlKFHa2K/15LUKBoMrWAYFy8AwY5K52mRwEacDSsGMg==}

@@ -6,6 +6,7 @@
 
 import { isLoopbackHost } from '../../adapters/http/middleware/cors.js';
 import { parseJsonBody } from '../../adapters/http/middleware/json-parser.js';
+import { handleCaptureAuth } from '../../shared/capture-session.js';
 import {
   extractScreenshotData,
   getEffectiveBuildId,
@@ -54,6 +55,7 @@ export async function handleRequest({ req, res, deps }) {
     return;
   }
 
+  if (handleCaptureAuth(req, res, req.url, deps.captureToken)) return;
   // Check if this is a screenshot endpoint
   if (!isScreenshotEndpoint(req.method, req.url)) {
     let response = buildNotFoundResponse();

@@ -49,6 +49,53 @@ also pass a file path:
 await vizzlyScreenshot('homepage', './screenshots/homepage.png');
 ```
 
+### Run Vizzly safely
+
+Use a trusted checkout. JavaScript and TypeScript config files, plugins, and
+test commands run with your account's permissions. Run untrusted changes on
+isolated runners without credentials. Keep `.vizzly/` and its contents as
+ordinary directories and files. Linked paths can cause writes to fail.
+
+For a custom API host, export `VIZZLY_API_URL` in the shell or CI job that
+starts Vizzly. Set `VIZZLY_HOME`, `VIZZLY_AUTH_STORAGE`, and `VIZZLY_SERVER_URL`
+there too if you use them. Vizzly ignores those settings in project `.env`
+files. Tests launched by `vizzly run` connect to the local server and no
+longer inherit `VIZZLY_TOKEN` or `VIZZLY_API_KEY` from the CLI.
+
+### Upgrading to CLI 0.42.0
+
+Upgrade the CLI and the SDKs your tests use together. If the versions don't
+match, your tests can pass with zero screenshots. The CLI handles local
+authentication for you. Leave `VIZZLY_TOKEN` alone.
+
+1. Stop your test watchers and any running server with `pnpm exec vizzly tdd stop`.
+2. Run `pnpm add -D @vizzly-testing/cli@0.42.0` in the project that runs your
+   tests. This updates both `/client` and `/sdk`. If you use a plugin, add its
+   package from the table to the same command.
+3. Commit the updated lockfiles. Restart your test runner and any TDD server,
+   then check that a screenshot you recognize shows up in the dashboard.
+
+| If you use | Update this too |
+| --- | --- |
+| Vitest | `@vizzly-testing/vitest@0.3.0` |
+| Ember | `@vizzly-testing/ember@0.2.0` |
+| Storybook | `@vizzly-testing/storybook@0.9.0` |
+| Static sites | `@vizzly-testing/static-site@0.4.0` |
+| Ruby | Set `gem 'vizzly', '~> 0.4.0'` in your Gemfile and run `bundle update vizzly`. |
+| Swift and XCTest | Choose Exact Version `0.1.4` in Xcode and rebuild your tests. |
+| SwiftUI previews | Use Swift package `0.1.4` and `@vizzly-testing/swift@0.1.4`. |
+
+### Screenshot capture incomplete
+
+If you see this warning, check the SDK installed in the test project. An
+updated global CLI won't update the copy your tests load. With CLI 0.41.1,
+the new SDK warns and skips capture. That CLI can still report success.
+
+For a background server, check the dashboard or run `pnpm exec vizzly tdd status`.
+In [JSON output](docs/json-output.md), `captureWarning.rejected` counts
+rejected requests. Some older SDKs stop after one rejection, so more than
+one screenshot may be missing.
+
 ### Review locally
 
 Start the local TDD server, then run your tests in another terminal:

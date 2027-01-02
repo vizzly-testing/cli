@@ -65,6 +65,15 @@ export function buildDisabledRunResult(reason = null) {
   };
 }
 
+// Report missing captures without hiding the child's failure or changing its exit code.
+export function serializeRunStatus(status, captureWarning) {
+  if (!captureWarning) return { status };
+  return {
+    status: status === 'completed' ? 'incomplete' : status,
+    captureWarning,
+  };
+}
+
 /**
  * Build final run result object
  * @param {Object} options - Options
@@ -78,6 +87,7 @@ export function buildDisabledRunResult(reason = null) {
  * @returns {Object} Final result object
  */
 export function buildRunResult({
+  captureWarning,
   buildId,
   buildUrl,
   testSuccess,
@@ -91,6 +101,7 @@ export function buildRunResult({
     testsPassed: testSuccess ? 1 : 0,
     testsFailed: testSuccess ? 0 : 1,
     screenshotsCaptured: screenshotCount,
+    ...(captureWarning ? { captureWarning } : {}),
     ...(uploadStats ? { uploads: uploadStats } : {}),
     comparisons: tddResults?.comparisons || null,
     failed: (tddResults?.failed || 0) > 0,

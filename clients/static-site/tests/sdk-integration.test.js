@@ -14,7 +14,7 @@
 
 import assert from 'node:assert';
 import { execFile } from 'node:child_process';
-import { existsSync, mkdirSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { after, before, describe, it } from 'node:test';
@@ -48,6 +48,7 @@ let externalServer = !!process.env.VIZZLY_SERVER_URL;
 
 describe('Static-Site E2E with shared test-site', { skip: !runE2E }, () => {
   let tddPort = null;
+  let previousHome = process.env.VIZZLY_HOME;
   let previousServerUrl = process.env.VIZZLY_SERVER_URL;
   let previousEnabled = process.env.VIZZLY_ENABLED;
   let serverInfo = null;
@@ -83,6 +84,7 @@ describe('Static-Site E2E with shared test-site', { skip: !runE2E }, () => {
         }
       );
       tddPort = JSON.parse(stdout).data.port;
+      process.env.VIZZLY_HOME = testDir;
       process.env.VIZZLY_SERVER_URL = `http://localhost:${tddPort}`;
     }
 
@@ -117,6 +119,8 @@ describe('Static-Site E2E with shared test-site', { skip: !runE2E }, () => {
           serverUrl: previousServerUrl || null,
           enabled: previousEnabled === 'true',
         });
+        if (previousHome === undefined) delete process.env.VIZZLY_HOME;
+        else process.env.VIZZLY_HOME = previousHome;
         if (previousServerUrl === undefined)
           delete process.env.VIZZLY_SERVER_URL;
         else process.env.VIZZLY_SERVER_URL = previousServerUrl;
@@ -370,6 +374,16 @@ describe('Static-Site E2E with shared test-site', { skip: !runE2E }, () => {
       let errors = await processAllTasks(tasks, pool, config, logger);
 
       assert.strictEqual(errors.length, 0, 'All tasks should succeed');
+      if (!externalServer) {
+        let report = JSON.parse(
+          readFileSync(join(testDir, '.vizzly/report-data.json'), 'utf8')
+        );
+        assert.deepEqual(report.comparisons.map(item => item.name).sort(), [
+          'features',
+          'index',
+          'pricing',
+        ]);
+      }
     });
   });
 

@@ -2,6 +2,17 @@
 
 Use `--json` to read command results in scripts or pipe them to `jq`.
 
+## Local capture warnings
+
+When local authentication rejects a screenshot, `run`, `tdd run` and
+`tdd status` include `data.captureWarning`. Its `code` is
+`CAPTURE_AUTH_REQUIRED`, `rejected` counts rejected screenshot requests,
+and `message` explains how to update. A run that would otherwise report
+`completed` reports `incomplete` instead. A failing test still reports
+`failed`. The warning does not change the test command's exit code,
+cloud result, or upload counts. A run with no screenshot requests does
+not trigger the warning.
+
 ## Get started
 
 ```bash

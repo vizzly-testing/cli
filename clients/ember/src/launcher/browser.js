@@ -7,6 +7,7 @@
  * @module @vizzly-testing/ember/launcher/browser
  */
 
+import * as client from '@vizzly-testing/cli/client';
 import { chromium, firefox, webkit } from 'playwright-core';
 
 /**
@@ -96,6 +97,7 @@ export async function launchBrowser(browserType, testUrl, options = {}) {
   let launchOptions = {
     headless: true, // Default to headless
     ...playwrightOptions,
+    env: client.captureProcessEnv(playwrightOptions.env),
     args,
   };
 

@@ -442,6 +442,7 @@ export async function runTests({ runOptions, config, setupError, deps }) {
 
   // Execute the user's tests. This is the only error that can fail the run.
   let env = buildTestEnv({
+    captureToken: serverManager.getCaptureToken?.(),
     port: config.server?.port,
     buildId,
     setBaseline,
@@ -459,6 +460,10 @@ export async function runTests({ runOptions, config, setupError, deps }) {
   } catch (error) {
     testError = error;
   }
+
+  // An anonymous request can flag a possible SDK mismatch. It cannot
+  // determine test success or change the outcome sent to the cloud.
+  let captureWarning = serverManager.getCaptureWarning?.();
 
   // Get TDD results before stopping the server
   let tddResults = null;
@@ -523,6 +528,7 @@ export async function runTests({ runOptions, config, setupError, deps }) {
   }
 
   let result = buildRunResult({
+    captureWarning,
     buildId,
     buildUrl,
     testSuccess,
@@ -537,6 +543,7 @@ export async function runTests({ runOptions, config, setupError, deps }) {
       output.error('Test run failed:', testError);
     }
     if (uploadStats) testError.uploads = uploadStats;
+    if (captureWarning) testError.captureWarning = captureWarning;
     if (tdd) testError.runResult = result;
     throw testError;
   }

@@ -8,6 +8,7 @@
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import {
+  assertArtifactFile,
   assertArtifactPath,
   writeArtifactSync,
 } from '../../shared/artifact-files.js';
@@ -19,7 +20,7 @@ import {
  * @returns {Object|null} Baseline metadata or null if not found
  */
 export function loadBaselineMetadata(baselinePath) {
-  let metadataPath = assertArtifactPath(
+  let metadataPath = assertArtifactFile(
     dirname(dirname(baselinePath)),
     join(baselinePath, 'metadata.json')
   );

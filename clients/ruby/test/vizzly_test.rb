@@ -12,14 +12,68 @@ class VizzlyTest < Minitest::Test # rubocop:disable Metrics/ClassLength
     @original_dir = Dir.pwd
     @temp_dir = Dir.mktmpdir
     Dir.chdir(@temp_dir)
+    @original_home = ENV.fetch('VIZZLY_HOME', nil)
+    @original_server_url = ENV.delete('VIZZLY_SERVER_URL')
+    @original_token = ENV.delete('VIZZLY_CAPTURE_TOKEN')
+    ENV['VIZZLY_HOME'] = File.join(@temp_dir, 'private')
   end
 
   def teardown
+    ENV['VIZZLY_HOME'] = @original_home
+    ENV['VIZZLY_SERVER_URL'] = @original_server_url
+    ENV['VIZZLY_CAPTURE_TOKEN'] = @original_token
     Dir.chdir(@original_dir)
     FileUtils.rm_rf(@temp_dir)
   end
 
+  def register_session
+    directory = File.join(ENV.fetch('VIZZLY_HOME'), 'capture')
+    FileUtils.mkdir_p(directory)
+    session = JSON.generate({ project: Dir.pwd, token: 'a' * 64 })
+    File.write(File.join(directory, '47392.json'), session, perm: 0o600)
+  end
+
+  def test_discovery_ignores_an_unregistered_port
+    FileUtils.mkdir_p('.vizzly')
+    File.write('.vizzly/server.json', JSON.generate({ port: 47_392 }))
+    refute Vizzly::Client.new.ready?
+  end
+
+  def test_unverified_server_warns_only_when_capture_is_attempted
+    FileUtils.mkdir_p('.vizzly')
+    File.write('.vizzly/server.json', JSON.generate({ port: 47_392 }))
+    client = Vizzly::Client.new
+
+    _, warnings = capture_io do
+      refute client.ready?
+      assert_nil client.server_url
+    end
+    assert_empty warnings
+
+    _, warnings = capture_io do
+      assert_nil client.screenshot('first', 'image')
+      assert_nil client.screenshot('second', 'image')
+    end
+    assert_match(/could not verify the local TDD server/, warnings)
+    assert_match(/Upgrade the CLI and restart.*rerun/, warnings)
+    assert_equal 1, warnings.lines.count
+  end
+
+  def test_unverified_project_does_not_fall_back_to_parent_session
+    register_session
+    FileUtils.mkdir_p('.vizzly')
+    File.write('.vizzly/server.json', JSON.generate({ port: 47_392 }))
+    FileUtils.mkdir_p('child/.vizzly')
+    File.write('child/.vizzly/server.json', JSON.generate({ port: 47_393 }))
+    Dir.chdir('child')
+
+    client = Vizzly::Client.new
+    refute client.ready?
+    assert_nil client.server_url
+  end
+
   def test_auto_discovery
+    register_session
     # Create .vizzly/server.json
     FileUtils.mkdir_p('.vizzly')
     File.write('.vizzly/server.json', JSON.generate({ port: 47_392 }))
@@ -28,7 +82,16 @@ class VizzlyTest < Minitest::Test # rubocop:disable Metrics/ClassLength
     assert_equal 'http://localhost:47392', client.server_url
   end
 
+  def test_invalid_discovery_ports_are_ignored
+    FileUtils.mkdir_p('.vizzly')
+    [0, 65_536, 'invalid', [47_392]].each do |port|
+      File.write('.vizzly/server.json', JSON.generate({ port: port }))
+      assert_nil Vizzly::Client.new.server_url
+    end
+  end
+
   def test_auto_discovery_in_parent_directory
+    register_session
     # Create .vizzly/server.json in temp dir
     FileUtils.mkdir_p('.vizzly')
     File.write('.vizzly/server.json', JSON.generate({ port: 47_392 }))
@@ -41,19 +104,59 @@ class VizzlyTest < Minitest::Test # rubocop:disable Metrics/ClassLength
     assert_equal 'http://localhost:47392', client.server_url
   end
 
-  def test_environment_variable_takes_precedence
-    FileUtils.mkdir_p('.vizzly')
-    File.write('.vizzly/server.json', JSON.generate({ port: 47_392 }))
-
+  def test_unverified_inherited_local_url_is_skipped
     ENV['VIZZLY_SERVER_URL'] = 'http://localhost:9999'
+    client = Vizzly::Client.new
+
+    _, warnings = capture_io do
+      refute client.ready?
+      assert_nil client.server_url
+    end
+    assert_empty warnings
+
+    _, warnings = capture_io do
+      assert_nil client.screenshot('first', 'image')
+      assert_nil client.screenshot('second', 'image')
+    end
+    assert_match(/Upgrade the CLI and restart.*rerun/, warnings)
+    assert_equal 1, warnings.lines.count
+  end
+
+  def test_inherited_local_url_uses_private_session
+    register_session
+    ENV['VIZZLY_SERVER_URL'] = 'http://localhost:47392'
 
     client = Vizzly::Client.new
-    assert_equal 'http://localhost:9999', client.server_url
-  ensure
-    ENV.delete('VIZZLY_SERVER_URL')
+    assert client.ready?
+    assert_equal 'http://localhost:47392', client.server_url
+  end
+
+  def test_inherited_local_url_accepts_a_valid_session_token
+    ENV['VIZZLY_SERVER_URL'] = 'http://127.0.0.1:9999'
+    ENV['VIZZLY_CAPTURE_TOKEN'] = 'b' * 64
+    client = Vizzly::Client.new
+    assert client.ready?
+    assert_equal ENV.fetch('VIZZLY_SERVER_URL'), client.server_url
+  end
+
+  def test_invalid_inherited_token_does_not_enable_capture
+    ENV['VIZZLY_SERVER_URL'] = 'http://localhost:9999'
+    ENV['VIZZLY_CAPTURE_TOKEN'] = 'invalid'
+    refute Vizzly::Client.new.ready?
+  end
+
+  def test_custom_endpoints_remain_available
+    ENV['VIZZLY_SERVER_URL'] = 'https://example.test'
+    assert_equal 'https://example.test', Vizzly::Client.new.server_url
+
+    ENV['VIZZLY_SERVER_URL'] = 'http://localhost:9999'
+    client = Vizzly::Client.new(server_url: 'http://localhost:9998')
+    assert_equal 'http://localhost:9998', client.server_url
+    assert client.ready?
   end
 
   def test_ready_when_server_url_available
+    register_session
     FileUtils.mkdir_p('.vizzly')
     File.write('.vizzly/server.json', JSON.generate({ port: 47_392 }))
 
@@ -67,6 +170,7 @@ class VizzlyTest < Minitest::Test # rubocop:disable Metrics/ClassLength
   end
 
   def test_disabled_by_environment
+    register_session
     ENV['VIZZLY_ENABLED'] = 'false'
     ENV['VIZZLY_SERVER_URL'] = 'http://localhost:47392'
 
@@ -75,7 +179,6 @@ class VizzlyTest < Minitest::Test # rubocop:disable Metrics/ClassLength
     assert_nil client.screenshot('test', 'fake_image_data')
   ensure
     ENV.delete('VIZZLY_ENABLED')
-    ENV.delete('VIZZLY_SERVER_URL')
   end
 
   def test_disabled_after_disable
@@ -198,6 +301,7 @@ class VizzlyTest < Minitest::Test # rubocop:disable Metrics/ClassLength
   end
 
   def test_server_json_fail_on_diff_raises_for_current_tdd_response_shape
+    register_session
     FileUtils.mkdir_p('.vizzly')
     File.write(
       '.vizzly/server.json',

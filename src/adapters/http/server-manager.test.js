@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { promisify } from 'node:util';
 import { createApiHandler } from '../../domains/screenshots/cloud-handler.js';
+import { resolveCaptureServer } from '../client/index.js';
 import { stopServer, writeServerJson } from './server-lifecycle.js';
 import { createServerManager } from './server-manager.js';
 
@@ -40,18 +41,125 @@ async function availablePort() {
 }
 
 async function capture(url, name = 'homepage') {
-  let response = await fetch(`${url}/screenshot`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({
-      name,
-      image: image.toString('base64'),
-      type: 'base64',
-    }),
+  let server = resolveCaptureServer({ serverUrl: url });
+  let { status, json } = await server.post('/screenshot', {
+    name,
+    image: image.toString('base64'),
+    type: 'base64',
   });
-  assert.equal(response.status, 200);
-  return response.json();
+  assert.equal(status, 200);
+  return json;
 }
+
+test('a capture session is private, rotates on restart, and cannot be used by a replacement listener', async t => {
+  let projectRoot = await workspace(t);
+  let home = await workspace(t);
+  let previous = process.env.VIZZLY_HOME;
+  process.env.VIZZLY_HOME = home;
+  t.after(() => {
+    if (previous === undefined) delete process.env.VIZZLY_HOME;
+    else process.env.VIZZLY_HOME = previous;
+  });
+  let port = await availablePort();
+  let url = `http://127.0.0.1:${port}`;
+  let manager = createServerManager({ server: { port } }, {}, { projectRoot });
+  t.after(() => manager.stop());
+  await manager.start('local', true, true);
+  let first = manager.getCaptureToken();
+  let privatePath = join(home, 'capture', `${port}.json`);
+  if (process.getuid)
+    assert.equal(fs.statSync(privatePath).mode & 0o777, 0o600);
+  let client = resolveCaptureServer({ serverUrl: null, startDir: projectRoot });
+  await client.verify();
+  let marker = await readFile(join(projectRoot, '.vizzly/server.json'), 'utf8');
+  let health = await (await fetch(url + '/health')).text();
+  assert.ok(
+    ![marker, health, JSON.stringify(client)].some(value =>
+      value.includes(first)
+    )
+  );
+  await manager.stop();
+  assert.equal(fs.existsSync(privatePath), false);
+  await manager.start('local', true, true);
+  assert.notEqual(first, manager.getCaptureToken());
+  for (let route of ['/screenshot', '/flush']) {
+    for (let token of [undefined, first, 'not-a-session']) {
+      let response = await fetch(url + route, {
+        method: 'POST',
+        headers: token ? { 'x-vizzly-capture': token } : {},
+        body: 'not JSON',
+      });
+      assert.equal(response.status, 401);
+      await response.text();
+    }
+  }
+  await assert.rejects(client.post('/flush', {}), /verify/);
+  let current = resolveCaptureServer({
+    serverUrl: null,
+    startDir: projectRoot,
+  });
+  assert.equal((await current.post('/flush', {})).status, 200);
+  await manager.stop();
+
+  let requests = [];
+  let replacement = createServer((req, res) => {
+    requests.push([
+      req.method,
+      req.url,
+      req.headers['x-vizzly-capture'],
+      req.headers['content-length'],
+    ]);
+    res.writeHead(204, { 'x-vizzly-proof': '0'.repeat(64) }).end();
+  });
+  replacement.listen(port, '127.0.0.1');
+  await once(replacement, 'listening');
+  t.after(() => replacement[Symbol.asyncDispose]());
+  await assert.rejects(
+    current.post('/screenshot', { name: 'private', image: 'private' }),
+    /verify/
+  );
+  assert.deepEqual(requests, [
+    ['HEAD', '/__vizzly/capture', undefined, undefined],
+  ]);
+});
+
+test('the capture server reads images only from direct project files', async t => {
+  let directory = await workspace(t);
+  let outside = await workspace(t);
+  fs.writeFileSync(join(directory, 'page.png'), image);
+  fs.writeFileSync(join(directory, 'text.png'), 'not an image');
+  fs.writeFileSync(join(outside, 'other.png'), image);
+  fs.symlinkSync(outside, join(directory, 'link'), 'junction');
+  let port = await availablePort();
+  let manager = createServerManager(
+    { server: { port } },
+    {},
+    { projectRoot: directory }
+  );
+  t.after(() => manager.stop());
+  await manager.start('local-build', true, true);
+  let send = path =>
+    fetch(`http://127.0.0.1:${port}/screenshot`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'x-vizzly-capture': manager.getCaptureToken(),
+      },
+      body: JSON.stringify({ name: 'page', image: path, type: 'file-path' }),
+    });
+  for (let path of [
+    'missing.png',
+    'text.png',
+    'link/other.png',
+    join(outside, 'other.png'),
+  ]) {
+    let rejected = await send(path);
+    assert.equal(rejected.status, 400);
+    assert.match((await rejected.json()).error, /Screenshot file/);
+  }
+  assert.equal((await send('page.png')).status, 200);
+  assert.equal((await manager.getTddResults()).total, 1);
+});
 
 test('local capture persists a baseline, reports its comparison, and removes discovery on shutdown', async t => {
   let directory = await workspace(t);

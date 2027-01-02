@@ -93,7 +93,7 @@ function screenshotCommand(name, properties = { browser: 'chromium' }) {
     "let fs = await import('node:fs');",
     `let image = fs.readFileSync(${JSON.stringify(imagePath)}, 'base64');`,
     `let payload = { name: ${JSON.stringify(name)}, image, type: 'base64', properties: ${JSON.stringify(properties)} };`,
-    "let response = await fetch(process.env.VIZZLY_SERVER_URL + '/screenshot', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });",
+    "let response = await fetch(process.env.VIZZLY_SERVER_URL + '/screenshot', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-vizzly-capture': process.env.VIZZLY_CAPTURE_TOKEN }, body: JSON.stringify(payload) });",
     'console.log(response.status, await response.text());',
   ].join(' ');
 
@@ -360,6 +360,24 @@ describe('cli/tdd lifecycle', () => {
         new RegExp(`Stop with: vizzly tdd stop --port ${port}`)
       );
 
+      let rejected = await fetch(`http://127.0.0.1:${port}/screenshot`, {
+        method: 'POST',
+      });
+      assert.equal(rejected.status, 401);
+      assert.match(rejected.statusText, /update.*SDK/i);
+      let rejection = await rejected.json();
+      assert.equal(rejection.code, 'CAPTURE_AUTH_REQUIRED');
+      assert.match(rejection.error, /update.*SDK/i);
+      assert.match(rejection.error, /rerun/i);
+      assert.match(
+        readFileSync(join(cwd, '.vizzly', 'server.log'), 'utf8'),
+        /Screenshot capture incomplete/
+      );
+      let json = await runCLI(['--json', 'tdd', 'status'], { cwd });
+      assert.equal(
+        parseSingleJson(json.stdout).data.captureWarning.rejected,
+        1
+      );
       let status = await runCLI(['--no-color', 'tdd', 'status'], {
         cwd,
         timeout: 30000,
@@ -367,6 +385,8 @@ describe('cli/tdd lifecycle', () => {
       assert.strictEqual(status.code, 0);
       let statusOutput = `${status.stdout}\n${status.stderr}`;
       assert.match(statusOutput, /Running/);
+      assert.match(statusOutput, /update.*SDK/i);
+      assert.match(statusOutput, /rejected 1 screenshot request\./);
       assert.match(statusOutput, new RegExp(`http://localhost:${port}`));
 
       let list = await runCLI(['--no-color', 'tdd', 'list'], {

@@ -1,8 +1,9 @@
 import { spawn } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import {
   access,
   copyFile,
+  lstat,
   mkdir,
   mkdtemp,
   readdir,
@@ -12,6 +13,7 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import { basename, dirname, extname, join, resolve } from 'node:path';
+import * as client from '@vizzly-testing/cli/client';
 
 let eventPrefix = 'VIZZLY_PREVIEW_EVENT ';
 let minimumXcodeVersion = '26.5';
@@ -275,7 +277,7 @@ function runCommand(executable, args, options = {}) {
     }
     let child = spawn(executable, args, {
       cwd: options.cwd,
-      env: options.env ?? process.env,
+      env: client.captureProcessEnv(options.env),
       signal,
       stdio: ['ignore', 'pipe', 'pipe'],
     });
@@ -482,6 +484,37 @@ async function resolveSimulator(requestedDevice) {
   return selectBootedIOSSimulator(simulators, requestedDevice);
 }
 
+// Check before creating any staging directories or replacing previous output.
+async function checkOutputDirectories(outputPath) {
+  for (let path = outputPath; dirname(path) !== path; path = dirname(path)) {
+    if (
+      process.platform === 'darwin' &&
+      ['/var', '/tmp', '/etc'].includes(path)
+    )
+      break;
+    try {
+      if ((await lstat(path)).isSymbolicLink())
+        throw new Error('Preview output contains a linked directory');
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+    }
+  }
+}
+
+export async function saveManifest(manifest, directory = manifest.outputPath) {
+  await checkOutputDirectories(directory);
+  let target = join(directory, 'manifest.json');
+  let temporary = join(directory, randomUUID() + '.tmp');
+  let contents = JSON.stringify(manifest, null, 2) + '\n';
+  await writeFile(temporary, contents, { flag: 'wx', mode: 0o600 });
+  try {
+    await checkOutputDirectories(directory);
+    await rename(temporary, target);
+  } finally {
+    await rm(temporary, { force: true });
+  }
+}
+
 async function validateOutputPath(outputPath) {
   if (!(await pathExists(outputPath))) {
     return;
@@ -490,6 +523,12 @@ async function validateOutputPath(outputPath) {
   let entries = await readdir(outputPath, { withFileTypes: true });
   if (entries.length === 0) {
     return;
+  }
+
+  if (
+    !entries.some(entry => entry.name === 'manifest.json' && entry.isFile())
+  ) {
+    throw unmanagedOutputError(outputPath);
   }
 
   let manifest;
@@ -1005,12 +1044,18 @@ export async function runPreviewCapture({
   onProgress = () => {},
   onFailure = () => {},
 }) {
+  if (typeof client.resolveCaptureServer !== 'function') {
+    throw new Error(
+      'This integration requires local screenshot authentication. Update @vizzly-testing/cli to 0.42.0 or later in your test project, then restart the test runner and any TDD server.'
+    );
+  }
   let stagingPath;
 
   try {
     let container = await resolveContainer(containerInput);
     let outputPath = resolve(outputInput);
     let outputParent = dirname(outputPath);
+    await checkOutputDirectories(outputPath);
     await mkdir(outputParent, { recursive: true });
     await validateOutputPath(outputPath);
     stagingPath = await mkdtemp(join(outputParent, '.vizzly-previews-'));
@@ -1085,10 +1130,8 @@ export async function runPreviewCapture({
       previews: capture.previews,
       failures: capture.failures,
     };
-    await writeFile(
-      join(stagingPath, 'manifest.json'),
-      `${JSON.stringify(manifest, null, 2)}\n`
-    );
+    await saveManifest(manifest, stagingPath);
+    await checkOutputDirectories(outputPath);
     await replaceOutputDirectory(stagingPath, outputPath);
     stagingPath = undefined;
     return manifest;

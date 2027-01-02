@@ -1,15 +1,8 @@
 import { VizzlyError } from '../../shared/vizzly-error.js';
 import { buildMergedConfig, configEntries } from './config.normalizers.js';
 
-let dashboardFields = {
-  comparison: { threshold: Number.isFinite, minClusterSize: Number.isInteger },
-  server: { port: Number.isInteger, timeout: Number.isInteger },
-  build: {
-    name: value => typeof value === 'string',
-    environment: value => typeof value === 'string',
-  },
-  tdd: { openReport: value => typeof value === 'boolean' },
-};
+import { dashboardFields } from './config.validations.js';
+
 let dashboardSources = new Set(['default', 'project', 'global', 'env', 'cli']);
 
 export function serializeDashboardSettings(result) {

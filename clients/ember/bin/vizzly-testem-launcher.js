@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+
 /**
  * Vizzly Testem Launcher
  *
@@ -17,8 +18,6 @@
  * node vizzly-testem-launcher.js chromium http://localhost:7357/tests
  */
 
-import { existsSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { closeBrowser, launchBrowser } from '../src/launcher/browser.js';
 import {
   getServerInfo,
@@ -26,6 +25,7 @@ import {
   startScreenshotServer,
   stopScreenshotServer,
 } from '../src/launcher/screenshot-server.js';
+import { readPlaywrightConfig } from '../src/playwright-config.js';
 
 // Parse arguments - format: vizzly-testem-launcher <browser> <url>
 // Testem appends the URL as the last argument
@@ -43,17 +43,10 @@ if (!browserType || !testUrl?.startsWith('http')) {
 
 // Read Playwright launch options from config file (written by configure())
 let playwrightOptions = { headless: true }; // Default to headless
-let configPath = join(process.cwd(), '.vizzly', 'playwright.json');
-if (existsSync(configPath)) {
-  try {
-    let config = JSON.parse(readFileSync(configPath, 'utf8'));
-    playwrightOptions = {
-      headless: true, // Default
-      ...config,
-    };
-  } catch (err) {
-    console.warn('[vizzly] Failed to read playwright.json:', err.message);
-  }
+try {
+  playwrightOptions = { headless: true, ...readPlaywrightConfig() };
+} catch (error) {
+  console.warn('[vizzly] Failed to read playwright.json:', error.message);
 }
 
 let browserInstance = null;

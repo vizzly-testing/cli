@@ -4,8 +4,26 @@
  */
 
 import { existsSync, readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { relative, resolve } from 'node:path';
+import { getDimensionsSync } from '@vizzly-testing/honeydiff';
+import { readContainedFile } from '../../shared/files.js';
 import { VizzlyError } from '../../shared/vizzly-error.js';
+
+// A path received over HTTP is a request to read from the server's project.
+export async function readCaptureFile(workingDir, input) {
+  let file = resolve(workingDir, input.replace(/^file:\/\//, ''));
+  let image = await readContainedFile(workingDir, relative(workingDir, file), {
+    maxBytes: 48 * 1024 * 1024,
+  });
+  if (!image)
+    throw new Error('Screenshot file not found or not allowed in this project');
+  try {
+    getDimensionsSync(image);
+  } catch {
+    throw new Error('Screenshot file must contain a supported image');
+  }
+  return image;
+}
 
 /**
  * Resolve image buffer from file path or return buffer as-is

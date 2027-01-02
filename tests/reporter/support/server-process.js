@@ -39,4 +39,8 @@ process.once('disconnect', stop);
 process.once('SIGTERM', stop);
 process.once('SIGINT', stop);
 await server.start();
-process.send({ ready: true, port: server.getServer().address().port });
+process.send({
+  ready: true,
+  captureToken: server.getCaptureToken(),
+  port: server.getServer().address().port,
+});

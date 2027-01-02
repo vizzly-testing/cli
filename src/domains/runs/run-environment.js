@@ -1,8 +1,11 @@
+import { captureProcessEnv } from '../../shared/capture-environment.js';
+
 /**
  * Build environment variables for test process execution
  * @param {Object} options - Options
  * @param {number} options.port - Server port
  * @param {string} options.buildId - Build ID
+ * @param {string} [options.captureToken] - Credential for this local listener
  * @param {boolean} [options.setBaseline] - Whether to set baseline
  * @param {boolean} [options.failOnDiff] - Whether visual diffs should fail tests
  * @param {Object} [options.baseEnv] - Base environment (defaults to process.env)
@@ -10,14 +13,26 @@
  */
 export function buildTestEnv({
   port,
+  captureToken,
   buildId,
   setBaseline = false,
   failOnDiff = false,
   baseEnv = process.env,
 }) {
+  let url = `http://localhost:${port}`;
+  let env = captureProcessEnv(baseEnv);
+  if (captureToken) {
+    env.VIZZLY_CAPTURE_TOKEN = captureToken;
+    if (process.platform === 'darwin') {
+      for (let prefix of ['TEST_RUNNER_', 'SIMCTL_CHILD_']) {
+        env[`${prefix}VIZZLY_CAPTURE_TOKEN`] = captureToken;
+        env[`${prefix}VIZZLY_SERVER_URL`] = url;
+      }
+    }
+  }
   return {
-    ...baseEnv,
-    VIZZLY_SERVER_URL: `http://localhost:${port}`,
+    ...env,
+    VIZZLY_SERVER_URL: url,
     VIZZLY_BUILD_ID: buildId,
     VIZZLY_ENABLED: 'true',
     VIZZLY_SET_BASELINE: setBaseline ? 'true' : 'false',
@@ -32,7 +47,7 @@ export function buildTestEnv({
  */
 export function buildDisabledEnv(baseEnv = process.env) {
   return {
-    ...baseEnv,
+    ...captureProcessEnv(baseEnv),
     VIZZLY_ENABLED: 'false',
   };
 }

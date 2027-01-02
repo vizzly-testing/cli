@@ -11,6 +11,7 @@
  * This makes them trivially testable without mocking modules.
  */
 
+import { registerCaptureSession } from '../../shared/capture-session.js';
 import {
   buildServerInfo,
   buildServerJsonPaths,
@@ -81,7 +82,7 @@ export async function startServer({
           }),
         })
       : null;
-    handler = createApiHandler(client);
+    handler = createApiHandler(client, { workingDir: projectRoot });
   }
 
   // Build services with extras
@@ -95,8 +96,20 @@ export async function startServer({
   // Create and start HTTP server
   let httpServer = createHttpServer(port, handler, servicesWithExtras);
 
-  if (httpServer) {
+  try {
     await httpServer.start();
+    let listener = httpServer.getServer();
+    port = listener.address().port;
+    let unregister = registerCaptureSession(
+      port,
+      projectRoot,
+      httpServer.getCaptureToken()
+    );
+    listener.once('close', unregister);
+  } catch (error) {
+    await httpServer.stop();
+    await handler.cleanup?.();
+    throw error;
   }
 
   // Write server.json for SDK discovery
@@ -161,7 +174,7 @@ export function writeServerJson({ projectRoot, port, buildId = null, fs }) {
 
     fs.writeFileSync(paths.file, JSON.stringify(serverInfo, null, 2));
   } catch {
-    // Non-fatal - SDK can still use health check or environment variables
+    // Launched tests can still use the session in their environment.
   }
 }
 

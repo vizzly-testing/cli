@@ -1,4 +1,14 @@
 import assert from 'node:assert';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import { createTddHandler } from './screenshot-handler.js';
 
@@ -112,6 +122,24 @@ function createMockDeps(overrides = {}) {
 }
 
 describe('server/handlers/tdd-handler', () => {
+  it('leaves metadata outside the project alone during a reset', async t => {
+    let root = mkdtempSync(join(tmpdir(), 'vizzly-reset-'));
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+    let cwd = join(root, 'project');
+    let dir = join(cwd, '.vizzly');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'report-data.json'), '{"comparisons":[]}');
+    writeFileSync(join(root, 'metadata.json'), 'unchanged');
+    let handler = createTddHandler({}, cwd);
+    rmSync(join(dir, 'baselines'), { recursive: true });
+    symlinkSync(root, join(dir, 'baselines'), 'junction');
+    await assert.rejects(handler.resetBaselines(), /linked/);
+    assert.equal(
+      readFileSync(join(root, 'metadata.json'), 'utf8'),
+      'unchanged'
+    );
+  });
+
   describe('handleScreenshot', () => {
     it('does not reinterpret user properties as screenshot options', async () => {
       let comparisonProperties;
@@ -291,53 +319,6 @@ describe('server/handlers/tdd-handler', () => {
 
         assert.strictEqual(result.statusCode, 400);
         assert.ok(result.body.error.includes('Invalid screenshot properties'));
-      });
-
-      it('handles file path image input', async () => {
-        let fileContent = 'fake-png-data';
-        let deps = createMockDeps({
-          detectImageInputType: () => 'file-path',
-          existsSync: () => true,
-          readFileSync: () => Buffer.from(fileContent),
-          tddServiceOverrides: {
-            compareScreenshot: (name, _buffer) => ({
-              id: `comp-${name}`,
-              name,
-              status: 'passed',
-              baseline: '/baselines/test.png',
-              current: '/current/test.png',
-              diff: null,
-            }),
-          },
-        });
-        let handler = createTddHandler({}, '/test', null, null, false, deps);
-
-        let result = await handler.handleScreenshot(
-          'build-1',
-          'test',
-          'file:///path/to/screenshot.png',
-          {}
-        );
-
-        assert.strictEqual(result.statusCode, 200);
-      });
-
-      it('returns 400 for missing file', async () => {
-        let deps = createMockDeps({
-          detectImageInputType: () => 'file-path',
-          existsSync: () => false,
-        });
-        let handler = createTddHandler({}, '/test', null, null, false, deps);
-
-        let result = await handler.handleScreenshot(
-          'build-1',
-          'test',
-          'file:///missing/file.png',
-          {}
-        );
-
-        assert.strictEqual(result.statusCode, 400);
-        assert.ok(result.body.error.includes('not found'));
       });
 
       it('falls back to detection when type not provided', async () => {

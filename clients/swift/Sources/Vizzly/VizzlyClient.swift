@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 #if canImport(UIKit)
@@ -39,6 +40,27 @@ private enum VizzlyClientError: LocalizedError {
 /// client.screenshot(name: "login-screen", image: screenshot.pngRepresentation)
 /// ```
 public final class VizzlyClient {
+    // Keep discovery and image data on the server selected for this run.
+    private final class CaptureDelegate: NSObject, URLSessionTaskDelegate {
+        func urlSession(
+            _ session: URLSession,
+            task: URLSessionTask,
+            willPerformHTTPRedirection response: HTTPURLResponse,
+            newRequest request: URLRequest,
+            completionHandler: @escaping (URLRequest?) -> Void
+        ) {
+            completionHandler(nil)
+        }
+    }
+
+    private static let session: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.httpShouldSetCookies = false
+        config.urlCredentialStorage = nil
+        config.urlCache = nil
+        return URLSession(configuration: config, delegate: CaptureDelegate(), delegateQueue: nil)
+    }()
+
     private struct ScreenshotResponse {
         var data: Data?
         var response: URLResponse?
@@ -89,6 +111,7 @@ public final class VizzlyClient {
     public private(set) var isDisabled = false
 
     private var hasWarned = false
+    private var captureToken: String?
     private let defaultTddPort = 47392
     private let configuredFailOnDiff: Bool?
     private var discoveredFailOnDiff = false
@@ -106,6 +129,20 @@ public final class VizzlyClient {
     ) {
         self.configuredFailOnDiff = failOnDiff
         self.serverUrl = serverUrl ?? (autoDiscover ? discoverServerUrl() : nil)
+        if captureToken == nil, let address = self.serverUrl, let url = URL(string: address),
+           url.scheme?.lowercased() == "http",
+           ["localhost", "127.0.0.1"].contains(url.host?.lowercased() ?? "") {
+            let env = ProcessInfo.processInfo.environment
+            let inheritedAddress = address == env["VIZZLY_SERVER_URL"]
+            let inherited = inheritedAddress ? Self.validCaptureToken(env["VIZZLY_CAPTURE_TOKEN"]) : nil
+            captureToken = inherited ?? url.port.flatMap { privateToken(port: $0) }
+
+            // A CLI-provided local URL must have a session we can verify.
+            // Explicit custom URLs remain available to programmatic callers.
+            if inheritedAddress && (url.port == nil || captureToken == nil) {
+                self.serverUrl = nil
+            }
+        }
     }
 
     /// Take a screenshot for visual regression testing
@@ -136,7 +173,7 @@ public final class VizzlyClient {
         guard !isDisabled else { return nil }
 
         guard let serverUrl = serverUrl else {
-            warnOnce("Vizzly client not initialized. Screenshots will be skipped.")
+            warnOnce("Vizzly could not find a verified local server. Update the CLI and restart your TDD server, or use vizzly tdd run <test-command> with the current CLI. Screenshots will be skipped.")
             disable()
             return nil
         }
@@ -153,7 +190,16 @@ public final class VizzlyClient {
         )
 
         // Send HTTP request
-        guard let url = URL(string: "\(serverUrl)/screenshot") else {
+        var target = serverUrl
+        if let token = captureToken {
+            guard let port = URL(string: serverUrl)?.port, verifyServer(port: port, token: token) else {
+                warnOnce("Could not verify the local Vizzly server. Restart it with the current CLI.")
+                disable(reason: "failure")
+                return nil
+            }
+            target = "http://127.0.0.1:\(port)"
+        }
+        guard let url = URL(string: "\(target)/screenshot") else {
             print("❌ Invalid server URL: \(serverUrl)")
             disable()
             return nil
@@ -161,6 +207,7 @@ public final class VizzlyClient {
 
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
+        request.setValue(captureToken, forHTTPHeaderField: "X-Vizzly-Capture")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.timeoutInterval = requestTimeout.map { $0 / 1000.0 } ?? 30
 
@@ -338,7 +385,7 @@ public final class VizzlyClient {
         let semaphore = DispatchSemaphore(value: 0)
         let state = ScreenshotRequestState()
 
-        let task = URLSession.shared.dataTask(with: request) { data, response, error in
+        let task = Self.session.dataTask(with: request) { data, response, error in
             defer { semaphore.signal() }
             state.complete(
                 data: data,
@@ -376,32 +423,39 @@ public final class VizzlyClient {
         let currentDir = fileManager.currentDirectoryPath
         let localServerFile = (currentDir as NSString).appendingPathComponent(".vizzly/server.json")
 
-        if let url = readServerInfoFile(localServerFile) {
-            return url
+        if fileManager.fileExists(atPath: localServerFile) {
+            return readServerInfoFile(localServerFile)
         }
 
         // 3. Check for global server info written by CLI (supports custom ports)
         if let homeDir = ProcessInfo.processInfo.environment["HOME"] {
             let globalServerFile = (homeDir as NSString).appendingPathComponent(".vizzly/server.json")
-            if let url = readServerInfoFile(globalServerFile) {
-                return url
+            if fileManager.fileExists(atPath: globalServerFile) {
+                return readServerInfoFile(globalServerFile)
             }
         }
 
-        // 4. Try default TDD port as fallback (zero-config for default setup)
-        let defaultUrl = "http://localhost:\(defaultTddPort)"
-        if checkServerReachable(defaultUrl) {
-            return defaultUrl
+        // Simulator test runners may have no project working directory.
+        if let token = privateToken(port: defaultTddPort), verifyServer(port: defaultTddPort, token: token) {
+            captureToken = token
+            return "http://localhost:\(defaultTddPort)"
         }
-
         return nil
     }
 
+    private func serverInfo(at filePath: String) -> [String: Any]? {
+        let url = URL(fileURLWithPath: filePath)
+        let parent = url.deletingLastPathComponent()
+        guard let folder = try? parent.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey]),
+              folder.isDirectory == true, folder.isSymbolicLink == false,
+              let file = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]),
+              file.isRegularFile == true, file.isSymbolicLink == false,
+              let data = try? Data(contentsOf: url) else { return nil }
+        return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+    }
+
     private func readServerInfoFile(_ filePath: String) -> String? {
-        guard let serverData = try? Data(contentsOf: URL(fileURLWithPath: filePath)),
-              let serverInfo = try? JSONSerialization.jsonObject(with: serverData) as? [String: Any] else {
-            return nil
-        }
+        guard let serverInfo = serverInfo(at: filePath) else { return nil }
 
         // Handle port as either Int or String
         let port: Int?
@@ -413,16 +467,13 @@ public final class VizzlyClient {
             port = nil
         }
 
-        if let port = port {
-            discoveredFailOnDiff = serverInfo["failOnDiff"] as? Bool == true
-            let url = "http://localhost:\(port)"
-            // Verify server is actually running on this port
-            if checkServerReachable(url) {
-                return url
-            }
-        }
-
-        return nil
+        let project = URL(fileURLWithPath: filePath).deletingLastPathComponent().deletingLastPathComponent()
+        guard let port, (1...65535).contains(port),
+              let token = privateToken(port: port, project: project.resolvingSymlinksInPath().path),
+              verifyServer(port: port, token: token) else { return nil }
+        discoveredFailOnDiff = serverInfo["failOnDiff"] as? Bool == true
+        captureToken = token
+        return "http://localhost:\(port)"
     }
 
     private func shouldFailOnDiff() -> Bool {
@@ -461,36 +512,47 @@ public final class VizzlyClient {
     }
 
     private func readBuildIdFromFile(_ filePath: String) -> String? {
-        guard let serverData = try? Data(contentsOf: URL(fileURLWithPath: filePath)),
-              let serverInfo = try? JSONSerialization.jsonObject(with: serverData) as? [String: Any],
-              let buildId = serverInfo["buildId"] as? String else {
-            return nil
-        }
-        return buildId
+        serverInfo(at: filePath)?["buildId"] as? String
     }
 
-    private func checkServerReachable(_ urlString: String) -> Bool {
-        guard let url = URL(string: "\(urlString)/health") else { return false }
+    private func privateToken(port: Int, project: String? = nil) -> String? {
+        let env = ProcessInfo.processInfo.environment
+        guard let home = env["SIMULATOR_HOST_HOME"] ?? env["HOME"] else { return nil }
+        let base = ((env["VIZZLY_HOME"] ?? "\(home)/.vizzly") as NSString).expandingTildeInPath
+        let path = "\(base)/capture/\(port).json"
+        guard let folder = try? FileManager.default.attributesOfItem(atPath: base),
+              folder[.type] as? FileAttributeType == .typeDirectory,
+              let attributes = try? FileManager.default.attributesOfItem(atPath: path),
+              attributes[.ownerAccountID] as? UInt32 == getuid(),
+              attributes[.referenceCount] as? Int == 1,
+              let mode = attributes[.posixPermissions] as? Int, mode & 0o077 == 0,
+              let record = serverInfo(at: path),
+              let registered = record["project"] as? String,
+              project == nil || URL(fileURLWithPath: registered).resolvingSymlinksInPath().path == project,
+              let token = record["token"] as? String else { return nil }
+        return Self.validCaptureToken(token)
+    }
 
-        var request = URLRequest(url: url)
-        request.httpMethod = "GET"
-        request.timeoutInterval = 2
-
-        let semaphore = DispatchSemaphore(value: 0)
-        var isReachable = false
-
-        let task = URLSession.shared.dataTask(with: request) { _, response, _ in
-            defer { semaphore.signal() }
-
-            if let httpResponse = response as? HTTPURLResponse, httpResponse.statusCode == 200 {
-                isReachable = true
-            }
+    private static func validCaptureToken(_ token: String?) -> String? {
+        guard let token, token.utf8.count == 64,
+              token.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else {
+            return nil
         }
+        return token
+    }
 
-        task.resume()
-        _ = semaphore.wait(timeout: .now() + 2)
-
-        return isReachable
+    private func verifyServer(port: Int, token: String) -> Bool {
+        guard let url = URL(string: "http://127.0.0.1:\(port)/__vizzly/capture") else { return false }
+        let challenge = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
+        var request = URLRequest(url: url)
+        request.httpMethod = "HEAD"
+        request.timeoutInterval = 2
+        request.setValue(challenge, forHTTPHeaderField: "X-Vizzly-Challenge")
+        let key = SymmetricKey(data: Data(token.utf8))
+        guard let response = send(request).response as? HTTPURLResponse, response.statusCode == 204,
+              let proof = response.value(forHTTPHeaderField: "X-Vizzly-Proof") else { return false }
+        let expected = HMAC<SHA256>.authenticationCode(for: Data(challenge.utf8), using: key)
+        return proof == expected.map { String(format: "%02x", $0) }.joined()
     }
 
     private func handleError(name: String, error: Error) {

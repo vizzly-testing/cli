@@ -10,12 +10,35 @@ let png = await readFile(
   )
 );
 
+// Older SDKs skip authentication and may ignore errors. Keep the child
+// successful so the parent has to notice the lost captures itself.
+if (mode.startsWith('legacy')) {
+  for (let path of ['/screenshot', '/screenshot', '/flush']) {
+    let response = await fetch(process.env.VIZZLY_SERVER_URL + path, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        name: 'old-client',
+        image: png.toString('base64'),
+        type: 'base64',
+      }),
+    });
+    if (response.status !== 401) throw new Error('Unexpected legacy response');
+    await response.text();
+  }
+  console.error('Finished legacy tests');
+}
+
 if (mode === 'report-failure') {
   await mkdir('.vizzly', { recursive: true });
   await writeFile(path.join('.vizzly', 'report'), 'Blocks report directory');
 }
 
-if (['valid', 'mixed', 'report-failure', 'valid-fail'].includes(mode)) {
+if (
+  ['valid', 'mixed', 'report-failure', 'valid-fail', 'legacy-mixed'].includes(
+    mode
+  )
+) {
   let receipt = await vizzlyScreenshot('first-capture', png);
   if (!receipt) throw new Error('Screenshot capture failed');
 }
@@ -44,4 +67,5 @@ if (mode === 'mixed' || mode === 'missing') {
   await vizzlyScreenshot('missing-file', path.resolve('does-not-exist.png'));
 }
 
+if (mode === 'legacy-fail') process.exitCode = 7;
 if (mode === 'fail' || mode === 'valid-fail') process.exitCode = 1;

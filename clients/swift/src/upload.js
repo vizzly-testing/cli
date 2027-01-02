@@ -1,60 +1,17 @@
-import { access, readFile } from 'node:fs/promises';
-import { dirname, join, parse } from 'node:path';
-
-async function pathExists(path) {
-  try {
-    await access(path);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-async function readServerUrl(startDir) {
-  let currentDir = startDir;
-  let root = parse(currentDir).root;
-
-  while (currentDir !== root) {
-    let serverPath = join(currentDir, '.vizzly', 'server.json');
-    if (await pathExists(serverPath)) {
-      try {
-        let server = JSON.parse(await readFile(serverPath, 'utf8'));
-        let port = Number(server.port);
-        if (Number.isInteger(port) && port > 0) {
-          return `http://localhost:${port}`;
-        }
-      } catch {
-        // Keep searching when a stale or partial server file is present.
-      }
-    }
-    currentDir = dirname(currentDir);
-  }
-
-  return null;
-}
+import { join } from 'node:path';
+import * as client from '@vizzly-testing/cli/client';
 
 export async function findLocalTddServer(startDirectories) {
-  let checkedUrls = new Set();
-
   for (let startDir of startDirectories) {
-    let serverUrl = await readServerUrl(startDir);
-    if (!serverUrl || checkedUrls.has(serverUrl)) {
-      continue;
-    }
-    checkedUrls.add(serverUrl);
-
+    let server = client.resolveCaptureServer({ startDir, serverUrl: null });
+    if (!server) continue;
     try {
-      let response = await fetch(`${serverUrl}/health`, {
-        signal: AbortSignal.timeout(2_000),
-      });
-      if (response.ok) {
-        return serverUrl;
-      }
+      await server.verify();
+      return server.url;
     } catch {
       // A stale server file is not an active TDD session.
     }
   }
-
   return null;
 }
 

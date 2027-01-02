@@ -1,4 +1,3 @@
-import { writeFileSync as defaultWriteFileSync } from 'node:fs';
 import {
   createEmptyBaselineMetadata as defaultCreateEmptyBaselineMetadata,
   upsertScreenshotInMetadata as defaultUpsertScreenshotInMetadata,
@@ -11,10 +10,10 @@ import {
 export function writeBaselineScreenshot(
   { imageBuffer, screenshot, metadata, baselineOptions },
   {
-    writeFileSync = defaultWriteFileSync,
+    writeFileSync,
     createEmptyBaselineMetadata = defaultCreateEmptyBaselineMetadata,
     upsertScreenshotInMetadata = defaultUpsertScreenshotInMetadata,
-  } = {}
+  }
 ) {
   writeFileSync(screenshot.path, imageBuffer);
   let baselineData = metadata || createEmptyBaselineMetadata(baselineOptions);

@@ -32,6 +32,7 @@ import {
   generateStaticReport as defaultGenerateStaticReport,
   getReportFileUrl,
 } from '../reports/report.service.js';
+import { serializeRunStatus } from '../runs/run.serializers.js';
 import {
   initializeDaemon as defaultInitializeDaemon,
   runTests as defaultRunTests,
@@ -168,6 +169,7 @@ export async function tddCommand(
 
     // Create server manager (functional object)
     serverManager = createServerManager(configWithVerbose, {
+      daemon: options.daemon,
       configService,
       authService,
       projectService,
@@ -337,7 +339,10 @@ export async function tddCommand(
       };
 
       output.data({
-        status: hasFailures ? 'failed' : 'completed',
+        ...serializeRunStatus(
+          hasFailures ? 'failed' : 'completed',
+          runResult.captureWarning
+        ),
         exitCode,
         comparisons,
         summary,
@@ -355,7 +360,7 @@ export async function tddCommand(
 
     if (reportPath && options.open !== false) {
       try {
-        await openBrowser(getReportFileUrl(reportPath));
+        await openBrowser(getReportFileUrl(reportPath), { localReport: true });
       } catch (error) {
         output.warn(`Could not open the report: ${error.message}`);
       }

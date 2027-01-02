@@ -4,8 +4,7 @@
  * Uses a tab pool for efficient browser tab management
  */
 
-import { existsSync, readFileSync } from 'node:fs';
-import { dirname, join, parse } from 'node:path';
+import * as client from '@vizzly-testing/cli/client';
 import { closeBrowser, launchBrowser } from './browser.js';
 import { resolveStaticSiteConfig } from './config.js';
 import { discoverPages } from './crawler.js';
@@ -15,48 +14,21 @@ import { startStaticServer, stopStaticServer } from './server.js';
 import { generateTasks, processAllTasks } from './tasks.js';
 import { loadInteractions } from './utils/interactions-loader.js';
 
-/**
- * Check if TDD mode is available
- * @param {Function} [debug] - Optional debug logger
- * @returns {Promise<boolean>} True if TDD server is running
- */
 async function isTddModeAvailable(debug = () => {}) {
-  try {
-    // Look for .vizzly/server.json
-    let currentDir = process.cwd();
-    let root = parse(currentDir).root;
-
-    debug(`Searching for TDD server from ${currentDir}`);
-
-    while (currentDir !== root) {
-      let serverJsonPath = join(currentDir, '.vizzly', 'server.json');
-
-      if (existsSync(serverJsonPath)) {
-        debug(`Found server.json at ${serverJsonPath}`);
-        try {
-          let serverInfo = JSON.parse(readFileSync(serverJsonPath, 'utf8'));
-          if (serverInfo.port) {
-            debug(`Pinging TDD server at port ${serverInfo.port}`);
-            // Try to ping the server
-            let response = await fetch(
-              `http://localhost:${serverInfo.port}/health`
-            );
-            debug(`TDD server health check: ${response.ok ? 'OK' : 'FAILED'}`);
-            return response.ok;
-          }
-          debug('server.json missing port field');
-        } catch (error) {
-          debug(`Failed to connect to TDD server: ${error.message}`);
-        }
-      }
-      currentDir = dirname(currentDir);
-    }
-    debug('No .vizzly/server.json found in parent directories');
-  } catch (error) {
-    debug(`Error checking for TDD mode: ${error.message}`);
+  if (typeof client.resolveCaptureServer !== 'function') {
+    throw new Error(
+      'This integration requires local screenshot authentication. Update @vizzly-testing/cli to 0.42.0 or later in your test project, then restart the test runner and any TDD server.'
+    );
   }
-
-  return false;
+  let server = client.resolveCaptureServer({ serverUrl: null });
+  if (!server) return false;
+  try {
+    await server.verify();
+    return true;
+  } catch (error) {
+    debug(`Failed to connect to TDD server: ${error.message}`);
+    return false;
+  }
 }
 
 /**

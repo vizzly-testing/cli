@@ -3,6 +3,8 @@
 require 'net/http'
 require 'json'
 require 'base64'
+require 'openssl'
+require 'securerandom'
 
 # Vizzly visual regression testing client
 module Vizzly
@@ -15,8 +17,14 @@ module Vizzly
 
     def initialize(server_url: nil, fail_on_diff: nil)
       @server_info = nil
+      @unverified_server = false
       @configured_fail_on_diff = fail_on_diff
       @server_url = server_url || discover_server_url
+      @capture_token ||= capture_token if @server_url
+      if inherited_local_server? && !@capture_token
+        @unverified_server = true
+        @server_url = nil
+      end
       @disabled = ENV['VIZZLY_ENABLED'] == 'false'
       @warned = false
     end
@@ -51,7 +59,12 @@ module Vizzly
       return nil if disabled?
 
       unless @server_url
-        warn_once('Vizzly client not initialized. Screenshots will be skipped.')
+        if @unverified_server
+          warn_once('Vizzly could not verify the local TDD server. Screenshots will be skipped. ' \
+                    'Upgrade the CLI and restart the TDD server, then rerun your tests.')
+        else
+          warn_once('Vizzly client not initialized. Screenshots will be skipped.')
+        end
         disable!
         return nil
       end
@@ -76,6 +89,7 @@ module Vizzly
       }.compact
 
       uri = URI("#{@server_url}/screenshot")
+      uri.host = '127.0.0.1' if @capture_token
 
       begin
         response = Net::HTTP.start(
@@ -86,6 +100,10 @@ module Vizzly
           read_timeout: request_timeout_seconds
         ) do |http|
           request = Net::HTTP::Post.new(uri)
+          if @capture_token
+            verify_capture_server(http)
+            request['X-Vizzly-Capture'] = @capture_token
+          end
           request['Content-Type'] = 'application/json'
           request.body = JSON.generate(payload)
           http.request(request)
@@ -263,6 +281,50 @@ module Vizzly
       @warned = true
     end
 
+    def inherited_local_server?
+      return false unless @server_url && @server_url == ENV['VIZZLY_SERVER_URL']
+
+      uri = URI(@server_url)
+      uri.scheme == 'http' && %w[localhost 127.0.0.1].include?(uri.host)
+    end
+
+    def capture_token
+      uri = URI(@server_url)
+      return unless uri.scheme == 'http' && %w[localhost 127.0.0.1].include?(uri.host)
+
+      token = ENV.fetch('VIZZLY_CAPTURE_TOKEN', nil) if @server_url == ENV['VIZZLY_SERVER_URL']
+      token = nil unless token&.match?(/\A[a-f0-9]{64}\z/)
+      token || private_token(uri.port, nil)
+    end
+
+    def private_token(port, project)
+      home = File.expand_path(ENV.fetch('VIZZLY_HOME', '~/.vizzly'))
+      path = File.join(home, 'capture', "#{port}.json")
+      return if File.symlink?(home) || File.symlink?(File.dirname(path))
+
+      stat = File.lstat(path)
+      return unless stat.file? && stat.owned? && stat.nlink == 1 && stat.mode.nobits?(0o077)
+
+      session = JSON.parse(File.read(path))
+      return unless session.is_a?(Hash) && (!project || session['project'] == File.realpath(project))
+
+      token = session['token']
+      token if token.is_a?(String) && token.match?(/\A[a-f0-9]{64}\z/)
+    rescue JSON::ParserError, SystemCallError
+      nil
+    end
+
+    def verify_capture_server(http)
+      challenge = SecureRandom.hex(16)
+      request = Net::HTTP::Head.new('/__vizzly/capture')
+      request['X-Vizzly-Challenge'] = challenge
+      response = http.request(request)
+      expected = OpenSSL::HMAC.hexdigest('SHA256', @capture_token, challenge)
+      return if response.code == '204' && response['X-Vizzly-Proof'] == expected
+
+      raise Error, 'Could not verify the local Vizzly server. Restart it with the current CLI.'
+    end
+
     # Discover Vizzly server URL from environment or auto-discovery
     def discover_server_url
       # First check environment variable
@@ -281,23 +343,33 @@ module Vizzly
       @server_info && @server_info['failOnDiff'] == true
     end
 
-    # Auto-discover local TDD server by checking for server.json
+    def project_server(dir)
+      path = File.join(dir, '.vizzly', 'server.json')
+      return if File.symlink?(File.dirname(path)) || File.symlink?(path) || !File.file?(path)
+
+      info = JSON.parse(File.read(path))
+      return unless info.is_a?(Hash)
+
+      port = info['port'].to_s
+      info if port.match?(/\A\d{1,5}\z/) && port.to_i.between?(1, 65_535)
+    rescue JSON::ParserError, SystemCallError
+      nil
+    end
+
     def auto_discover_tdd_server
       dir = Dir.pwd
-      root = File.expand_path('/')
-
-      until dir == root
-        server_json_path = File.join(dir, '.vizzly', 'server.json')
-
-        if File.exist?(server_json_path)
-          begin
-            server_info = JSON.parse(File.read(server_json_path))
-            @server_info = server_info
-            port = server_info['port'] || DEFAULT_TDD_PORT
-            return "http://localhost:#{port}"
-          rescue JSON::ParserError, Errno::ENOENT
-            # Invalid JSON or file disappeared, continue searching
+      until dir == File.dirname(dir)
+        info = project_server(dir)
+        if info
+          port = info['port'].to_i
+          @capture_token = private_token(port, dir)
+          # Don't send this project's screenshots to a parent project's server.
+          unless @capture_token
+            @unverified_server = true
+            return nil
           end
+          @server_info = info
+          return "http://localhost:#{port}"
         end
 
         dir = File.dirname(dir)

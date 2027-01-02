@@ -156,7 +156,13 @@ describe('server/http-server', () => {
         let { port } = server.getServer().address();
         let req = requestHttp(
           `http://127.0.0.1:${port}/screenshot`,
-          { method: 'POST', headers: { 'content-length': 128 * 1024 * 1024 } },
+          {
+            method: 'POST',
+            headers: {
+              'content-length': 128 * 1024 * 1024,
+              'x-vizzly-capture': server.getCaptureToken(),
+            },
+          },
           response => {
             response.resume();
             resolve(response.statusCode);
@@ -186,6 +192,11 @@ describe('server/http-server', () => {
 
       assert.strictEqual(res.status, 200);
       assert.ok(res.body.includes('<!DOCTYPE html>'));
+      let policy = res.headers.get('content-security-policy').split('; ');
+      assert.ok(policy.includes("script-src 'self'"));
+      assert.ok(policy.includes("frame-ancestors 'none'"));
+      assert.ok(policy.includes("base-uri 'none'"));
+      assert.equal(res.headers.get('referrer-policy'), 'no-referrer');
     });
 
     it('serves /api/events SSE endpoint', async () => {

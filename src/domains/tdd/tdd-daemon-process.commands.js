@@ -1,6 +1,10 @@
 import { spawn } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { join } from 'node:path';
+import {
+  createArtifactFiles,
+  filesystemRoot,
+} from '../../shared/artifact-files.js';
 
 let defaultTimers = { setTimeout, clearTimeout };
 
@@ -31,7 +35,9 @@ export function parsePositiveInteger(value) {
 
 export function readDaemonPidFile(pidFile, deps = {}) {
   let fileExists = deps.existsSync || existsSync;
-  let readFile = deps.readFileSync || readFileSync;
+  let readFile =
+    deps.readFileSync ||
+    createArtifactFiles(filesystemRoot(pidFile)).readFileSync;
 
   if (!fileExists(pidFile)) {
     return null;

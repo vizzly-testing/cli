@@ -16,7 +16,7 @@ In Xcode:
 
 1. Choose **File → Add Package Dependencies**.
 2. Enter `https://github.com/vizzly-testing/cli`.
-3. Choose **Exact Version** and enter `0.1.1`.
+3. Choose **Exact Version** `0.1.4` for CLI `0.42.0`.
 4. Add `VizzlyXCTest` to the UI test target.
 
 ## 3. Start local TDD
@@ -26,8 +26,9 @@ pnpm exec vizzly tdd start --open
 ```
 
 Open the dashboard URL Vizzly prints. Leave the server running while you test.
-If it uses a custom port, set `VIZZLY_SERVER_URL` in your UI test runner's
-environment. See [connection setup](INTEGRATION.md#connect-to-vizzly).
+For UI tests that cannot discover the server, use `vizzly tdd run` as shown
+below to pass the session to Xcode automatically, including on custom ports.
+See [connection setup](INTEGRATION.md#connect-to-vizzly).
 
 ## 4. Capture a screenshot
 

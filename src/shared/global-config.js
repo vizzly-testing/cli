@@ -1,17 +1,12 @@
 /** Global Vizzly JSON settings and external-tool paths. */
 
-/**
- * Global User Configuration Utilities
- * Manages ~/.vizzly/config.json for storing authentication tokens
- */
-
-import { existsSync } from 'node:fs';
-
-import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
-
 import { homedir } from 'node:os';
-
 import { join } from 'node:path';
+import {
+  filesystemRoot,
+  readArtifactSync,
+  writeArtifactSync,
+} from './artifact-files.js';
 
 import * as output from './output.js';
 
@@ -61,30 +56,17 @@ export function getGlobalConfigPath() {
 }
 
 /**
- * Ensure the global config directory exists with proper permissions
- * @returns {Promise<void>}
- */
-async function ensureGlobalConfigDir() {
-  let dir = getGlobalConfigDir();
-
-  if (!existsSync(dir)) {
-    await mkdir(dir, { recursive: true, mode: 0o700 });
-  }
-}
-
-/**
  * Load the global configuration
  * @returns {Promise<Object>} Global config object
  */
 export async function loadGlobalConfig() {
   try {
     let configPath = getGlobalConfigPath();
-
-    if (!existsSync(configPath)) {
-      return {};
-    }
-
-    let content = await readFile(configPath, 'utf-8');
+    let content = readArtifactSync(
+      filesystemRoot(configPath),
+      configPath,
+      'utf8'
+    );
     return JSON.parse(content);
   } catch (error) {
     // If file doesn't exist or is corrupted, return empty config
@@ -104,23 +86,16 @@ export async function loadGlobalConfig() {
  * @returns {Promise<void>}
  */
 export async function saveGlobalConfig(config) {
-  await ensureGlobalConfigDir();
-
-  let configPath = getGlobalConfigPath();
-  let content = JSON.stringify(config, null, 2);
-
-  // Write file with secure permissions (owner read/write only)
-  await writeFile(configPath, content, { mode: 0o600 });
-
-  // Ensure permissions are set correctly (in case umask interfered)
-  try {
-    await chmod(configPath, 0o600);
-  } catch (error) {
-    // On Windows, chmod may not work as expected, but that's okay
-    if (process.platform !== 'win32') {
-      throw error;
+  let path = getGlobalConfigPath();
+  writeArtifactSync(
+    filesystemRoot(path),
+    path,
+    JSON.stringify(config, null, 2),
+    {
+      mode: 0o600,
+      createParents: true,
     }
-  }
+  );
 }
 
 /**

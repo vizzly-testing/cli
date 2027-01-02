@@ -14,6 +14,12 @@ import { createDashboardRouter } from '../../domains/reports/dashboard.routes.js
 import { createEventsRouter } from '../../domains/reports/events.routes.js';
 import { createAssetsRouter } from '../../domains/reports/report-assets.routes.js';
 import { createScreenshotRouter } from '../../domains/screenshots/screenshot.routes.js';
+import {
+  captureRecovery,
+  captureWarning,
+  handleCaptureAuth,
+  newCaptureToken,
+} from '../../shared/capture-session.js';
 import * as output from '../../shared/output.js';
 import { createCloudProxyRouter } from './cloud-proxy.js';
 // Middleware
@@ -22,6 +28,19 @@ import { sendError } from './middleware/response.js';
 
 export const createHttpServer = (port, screenshotHandler, services = {}) => {
   let server = null;
+  let captureToken;
+  let rejected = 0;
+  let getCaptureWarning = () => captureWarning(rejected);
+  let warningListeners = new Set();
+  function rejectCapture() {
+    rejected++;
+    // The dashboard needs one notification per session, even before a report exists.
+    if (rejected === 1) {
+      if (services.daemon) output.error(getCaptureWarning().message);
+      for (let notify of warningListeners) notify(captureRecovery);
+      warningListeners.clear();
+    }
+  }
   const defaultBuildId = services.buildId || null;
 
   // Extract services
@@ -30,6 +49,12 @@ export const createHttpServer = (port, screenshotHandler, services = {}) => {
 
   // Create router context
   const routerContext = {
+    getCaptureWarning,
+    onCaptureWarning(notify) {
+      if (rejected) notify(captureRecovery);
+      else warningListeners.add(notify);
+      return () => warningListeners.delete(notify);
+    },
     port,
     screenshotHandler,
     defaultBuildId,
@@ -76,6 +101,8 @@ export const createHttpServer = (port, screenshotHandler, services = {}) => {
     const parsedUrl = new URL(req.url, 'http://localhost');
     const pathname = parsedUrl.pathname;
     if (corsMiddleware(req, res, pathname)) return;
+    if (handleCaptureAuth(req, res, pathname, captureToken, rejectCapture))
+      return;
 
     // Try each router in order
     for (const router of routers) {
@@ -99,6 +126,8 @@ export const createHttpServer = (port, screenshotHandler, services = {}) => {
 
   const start = () => {
     return new Promise((resolve, reject) => {
+      rejected = 0;
+      captureToken = newCaptureToken();
       server = createServer(async (req, res) => {
         try {
           await handleRequest(req, res);
@@ -143,6 +172,11 @@ export const createHttpServer = (port, screenshotHandler, services = {}) => {
         }
         server.close(() => {
           server = null;
+          captureToken = null;
+          warningListeners.clear();
+          // Print after the child finishes so test output can't bury the fix.
+          let warning = getCaptureWarning();
+          if (warning && !services.daemon) output.error(warning.message);
           resolve();
         });
       });
@@ -175,5 +209,7 @@ export const createHttpServer = (port, screenshotHandler, services = {}) => {
     stop,
     finishBuild,
     getServer: () => server,
+    getCaptureWarning,
+    getCaptureToken: () => captureToken,
   };
 };

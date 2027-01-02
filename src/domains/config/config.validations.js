@@ -1,6 +1,32 @@
 import { z } from 'zod';
 import { CONFIG_DEFAULTS } from './config-defaults.js';
 
+export let dashboardFields = {
+  comparison: { threshold: Number.isFinite, minClusterSize: Number.isInteger },
+  server: { port: Number.isInteger, timeout: Number.isInteger },
+  build: {
+    name: value => typeof value === 'string',
+    environment: value => typeof value === 'string',
+  },
+  tdd: { openReport: value => typeof value === 'boolean' },
+};
+
+export function isDashboardUpdate(body) {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return false;
+  return Object.entries(body).every(
+    ([section, updates]) =>
+      Object.hasOwn(dashboardFields, section) &&
+      updates &&
+      typeof updates === 'object' &&
+      !Array.isArray(updates) &&
+      Object.entries(updates).every(
+        ([key, value]) =>
+          Object.hasOwn(dashboardFields[section], key) &&
+          dashboardFields[section][key](value)
+      )
+  );
+}
+
 /**
  * Configuration schema validation for Vizzly CLI
  * Uses Zod for runtime validation

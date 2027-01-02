@@ -9,6 +9,10 @@ import { existsSync, readFileSync, renameSync } from 'node:fs';
 import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import {
+  assertArtifactPath,
+  filesystemRoot,
+} from '../../shared/artifact-files.js';
 import { getPackageRoot } from '../../shared/package-info.js';
 import { reportImageUrl } from './report.serializers.js';
 import { readReportImage, storedReportImagePath } from './report-images.js';
@@ -43,22 +47,11 @@ function getSSRModulePath() {
 }
 
 async function reportOutputRoot(workingDir, outputDir) {
-  if (outputDir) {
-    await mkdir(outputDir, { recursive: true });
-    return realpath(outputDir);
-  }
-
-  let directory = await realpath(workingDir);
-  for (let name of ['.vizzly', 'report']) {
-    directory = join(directory, name);
-    await mkdir(directory).catch(error => {
-      if (error.code !== 'EEXIST') throw error;
-    });
-    if ((await realpath(directory)) !== directory) {
-      throw new Error('Report output contains a linked directory');
-    }
-  }
-  return directory;
+  let root = outputDir ? filesystemRoot(outputDir) : workingDir;
+  let path = outputDir || join(workingDir, '.vizzly', 'report');
+  let directory = assertArtifactPath(root, path);
+  await mkdir(directory, { recursive: true, mode: 0o700 });
+  return realpath(assertArtifactPath(root, directory));
 }
 
 /**
@@ -140,6 +133,8 @@ function generateHtml(renderedContent, css) {
 <html lang="en">
 <head>
     <meta charset="UTF-8">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'none'; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src data: https://fonts.gstatic.com; img-src 'self' data:; base-uri 'none'; form-action 'none'">
+    <meta name="referrer" content="no-referrer">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Vizzly Visual Test Report</title>
     <style>

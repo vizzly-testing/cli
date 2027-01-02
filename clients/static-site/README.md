@@ -4,6 +4,18 @@ Capture screenshots from a static site build and review changes with Vizzly.
 Works with any generator that produces HTML, including Astro, Gatsby, Jekyll,
 and Next.js static exports.
 
+## Upgrade to 0.4.0
+
+Stop any running TDD server with `pnpm exec vizzly tdd stop`. Update both
+packages in the project that runs your tests.
+
+```bash
+pnpm add -D @vizzly-testing/cli@0.42.0 @vizzly-testing/static-site@0.4.0
+```
+
+Restart your local server with `pnpm exec vizzly tdd start --open`.
+Run `pnpm exec vizzly static-site ./dist` with your build folder and check a page in the dashboard.
+
 ## Get started
 
 You need Node.js 22.18+ on Node 22, or Node.js 24+.

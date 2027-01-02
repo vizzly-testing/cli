@@ -83,10 +83,23 @@ test('zero captures do not advertise a report that was never generated', async t
   let cwd = await createProject(t);
   let result = await runCapture(cwd, 'zero');
   assert.equal(result.code, 0);
+  assert.equal(result.data.captureWarning, undefined);
   assert.equal(result.data.summary.total, 0);
   assert.equal(result.data.reportPath, null);
   assert.equal(result.data.capture.accepted, 0);
 });
+
+for (let mode of ['legacy', 'legacy-mixed']) {
+  test(`reports missed captures when a ${mode} runner ignores rejection`, async t => {
+    let result = await runCapture(await createProject(t), mode);
+    assert.equal(result.code, 0, result.stderr);
+    assert.equal(result.data.status, 'incomplete');
+    assert.equal(result.data.captureWarning.rejected, 2);
+    assert.match(result.data.captureWarning.message, /update.*SDK/i);
+    assert.equal(result.data.capture.accepted, mode === 'legacy' ? 0 : 1);
+    assert.equal(Boolean(result.data.reportPath), mode !== 'legacy');
+  });
+}
 
 test('first and repeated captures return usable image and report paths', async t => {
   let cwd = await createProject(t);

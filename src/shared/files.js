@@ -59,6 +59,7 @@ export async function readContainedFile(root, relativePath, options) {
       let file = await handle.stat({ bigint: true });
       if (
         !file.isFile() ||
+        (options?.maxBytes !== undefined && file.size > options.maxBytes) ||
         file.dev !== expected.dev ||
         file.ino !== expected.ino ||
         (await realpath(path)) !== path

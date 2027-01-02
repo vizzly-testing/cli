@@ -3,6 +3,18 @@
 Capture screenshots from Ember acceptance and integration tests with Testem.
 Review them locally or upload them to Vizzly.
 
+## Upgrade to 0.2.0
+
+Stop any running TDD server with `pnpm exec vizzly tdd stop`. Update both
+packages in the project that runs your tests.
+
+```bash
+pnpm add -D @vizzly-testing/cli@0.42.0 @vizzly-testing/ember@0.2.0
+```
+
+Restart your local server with `pnpm exec vizzly tdd start --open`.
+Restart Testem and run a test that takes a screenshot.
+
 ## Install
 
 ```bash

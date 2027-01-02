@@ -1,5 +1,4 @@
 import { isAbsolute, join, normalize, relative, resolve, sep } from 'node:path';
-import * as output from './output.js';
 
 export function isWithinDirectory(directory, target) {
   let path = relative(directory, target);
@@ -28,9 +27,6 @@ export function validatePathSecurity(targetPath, workingDir) {
 
   // Ensure the target path starts with the working directory
   if (!isWithinDirectory(resolvedWorkingDir, resolvedTargetPath)) {
-    output.warn(
-      `Path traversal attempt blocked: ${targetPath} (resolved: ${resolvedTargetPath}) is outside working directory: ${resolvedWorkingDir}`
-    );
     throw new Error('Path is outside the allowed working directory');
   }
 

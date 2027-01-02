@@ -8,8 +8,11 @@
  * Replaces both ConsoleUI and Logger with a single, simple API.
  */
 
-import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
-import { dirname } from 'node:path';
+import {
+  appendToFileSync,
+  filesystemRoot,
+  writeArtifactSync,
+} from './artifact-files.js';
 import { createColors } from './colors.js';
 import { getLogLevel as getEnvLogLevel } from './log-level.js';
 
@@ -356,7 +359,7 @@ export function warn(message, data = {}) {
 export function error(message, err = null, data = {}) {
   stopSpinner();
 
-  // Errors always show (unless silent), but we still check shouldLog for consistency
+  writeLog('error', message, { error: err?.message, ...data });
   if (config.silent) return;
 
   if (config.json) {
@@ -394,9 +397,6 @@ export function error(message, err = null, data = {}) {
       console.error(colors.dim(err));
     }
   }
-
-  // Write to log file
-  writeLog('error', message, { error: err?.message, ...data });
 }
 
 /**
@@ -672,7 +672,7 @@ function initLogFile() {
   if (!config.logFile) return;
 
   try {
-    mkdirSync(dirname(config.logFile), { recursive: true });
+    let root = filesystemRoot(config.logFile);
     const header = {
       timestamp: new Date().toISOString(),
       session_start: true,
@@ -680,9 +680,12 @@ function initLogFile() {
       node_version: process.version,
       platform: process.platform,
     };
-    writeFileSync(config.logFile, `${JSON.stringify(header)}\n`);
+    writeArtifactSync(root, config.logFile, `${JSON.stringify(header)}\n`, {
+      createParents: true,
+      mode: 0o600,
+    });
   } catch {
-    // Silently fail - don't crash CLI for logging issues
+    config.logFile = null;
   }
 }
 
@@ -696,7 +699,7 @@ function writeLog(level, message, data = {}) {
       message,
       ...data,
     };
-    appendFileSync(config.logFile, `${JSON.stringify(entry)}\n`);
+    appendToFileSync(config.logFile, `${JSON.stringify(entry)}\n`);
   } catch {
     // Silently fail
   }

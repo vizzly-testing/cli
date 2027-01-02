@@ -1,5 +1,12 @@
 import assert from 'node:assert';
-import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -65,6 +72,17 @@ describe('tdd/server-registry', () => {
     if (existsSync(testDir)) {
       rmSync(testDir, { recursive: true, force: true });
     }
+  });
+
+  it('leaves the registry behind a linked home alone', () => {
+    let original = join(testDir, 'servers.json');
+    writeFileSync(original, '{"servers":[{"port":1234}]}');
+    let alias = join(testDir, 'alias');
+    symlinkSync(testDir, alias, 'junction');
+    let linked = createTestRegistry(alias);
+    assert.deepEqual(linked.read().servers, []);
+    assert.throws(() => linked.write({ servers: [] }), /linked/);
+    assert.equal(readFileSync(original, 'utf8'), '{"servers":[{"port":1234}]}');
   });
 
   describe('register and find', () => {

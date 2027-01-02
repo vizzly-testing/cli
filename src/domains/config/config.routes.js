@@ -1,16 +1,19 @@
 import { parseJsonBody } from '../../adapters/http/middleware/json-parser.js';
 import {
+  sendBodyTooLarge,
   sendError,
   sendServiceUnavailable,
   sendSuccess,
 } from '../../adapters/http/middleware/response.js';
 import * as output from '../../shared/output.js';
 import { serializeDashboardSettings } from './config.serializers.js';
+import { isDashboardUpdate } from './config.validations.js';
 
-/**
- * Config Router
- * Handles configuration management endpoints
- */
+let settingsScopes = new Map([
+  ['/api/config', 'merged'],
+  ['/api/config/project', 'project'],
+  ['/api/config/global', 'global'],
+]);
 
 /**
  * Create config router
@@ -26,91 +29,57 @@ export function createConfigRouter({ configService }) {
       return true;
     }
 
-    // Get merged config with sources
-    if (req.method === 'GET' && pathname === '/api/config') {
+    let scope = settingsScopes.get(pathname);
+    if (req.method === 'GET' && scope) {
       try {
-        let configData = await configService.getConfig('merged');
-        sendSuccess(res, serializeDashboardSettings(configData));
-        return true;
+        let data = await configService.getConfig(scope);
+        sendSuccess(res, serializeDashboardSettings(data));
       } catch (error) {
-        output.debug('Error fetching config:', { error: error.message });
-        sendError(res, 500, 'Could not load settings.');
-        return true;
-      }
-    }
-
-    // Get project-level config
-    if (req.method === 'GET' && pathname === '/api/config/project') {
-      try {
-        let configData = await configService.getConfig('project');
-        sendSuccess(res, serializeDashboardSettings(configData));
-        return true;
-      } catch (error) {
-        output.debug('Error fetching project config:', {
+        output.debug('Error fetching settings:', {
+          scope,
           error: error.message,
         });
-        sendError(res, 500, 'Could not load project settings.');
-        return true;
+        let label = scope === 'merged' ? 'settings' : `${scope} settings`;
+        sendError(res, 500, `Could not load ${label}.`);
       }
+      return true;
     }
 
-    // Get global config
-    if (req.method === 'GET' && pathname === '/api/config/global') {
-      try {
-        let configData = await configService.getConfig('global');
-        sendSuccess(res, serializeDashboardSettings(configData));
-        return true;
-      } catch (error) {
-        output.debug('Error fetching global config:', { error: error.message });
-        sendError(res, 500, 'Could not load global settings.');
-        return true;
-      }
-    }
-
-    // Update project config
-    if (req.method === 'POST' && pathname === '/api/config/project') {
+    if (req.method === 'POST' && (scope === 'project' || scope === 'global')) {
       try {
         let body = await parseJsonBody(req);
-        let result = await configService.updateConfig('project', body);
-        sendSuccess(res, { success: true, path: result.path });
-        return true;
+        if (
+          !isDashboardUpdate(body) ||
+          !(await configService.validateConfig(body)).valid
+        ) {
+          sendError(res, 400, 'Invalid dashboard settings.');
+          return true;
+        }
+        let result = await configService.updateConfig(scope, body);
+        sendSuccess(res, {
+          success: true,
+          ...(scope === 'project' && { path: result.path }),
+        });
       } catch (error) {
+        if (sendBodyTooLarge(res, error)) return true;
         if (error.code === 'PROJECT_CONFIG_READ_ONLY') {
           sendError(
             res,
             409,
             'Edit the project config file directly to change these settings.'
           );
-          return true;
-        }
-        if (error.code === 'PROJECT_CONFIG_CHANGED') {
+        } else if (error.code === 'PROJECT_CONFIG_CHANGED') {
           sendError(
             res,
             409,
             'The project config changed before settings could be saved.'
           );
-          return true;
+        } else {
+          output.debug('Error updating settings:', { error: error.message });
+          sendError(res, 500, `Could not save ${scope} settings.`);
         }
-        output.debug('Error updating project config:', {
-          error: error.message,
-        });
-        sendError(res, 500, 'Could not save project settings.');
-        return true;
       }
-    }
-
-    // Update global config
-    if (req.method === 'POST' && pathname === '/api/config/global') {
-      try {
-        let body = await parseJsonBody(req);
-        await configService.updateConfig('global', body);
-        sendSuccess(res, { success: true });
-        return true;
-      } catch (error) {
-        output.debug('Error updating global config:', { error: error.message });
-        sendError(res, 500, 'Could not save global settings.');
-        return true;
-      }
+      return true;
     }
 
     // Validate config
@@ -121,6 +90,7 @@ export function createConfigRouter({ configService }) {
         sendSuccess(res, result);
         return true;
       } catch (error) {
+        if (sendBodyTooLarge(res, error)) return true;
         output.debug('Error validating config:', { error: error.message });
         sendError(res, 500, 'Could not validate settings.');
         return true;

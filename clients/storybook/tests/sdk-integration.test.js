@@ -69,6 +69,7 @@ let externalServer = !!process.env.VIZZLY_SERVER_URL;
 
 describe('Storybook E2E with example-storybook', { skip: !runE2E }, () => {
   let tddPort = null;
+  let previousHome = process.env.VIZZLY_HOME;
   let previousServerUrl = process.env.VIZZLY_SERVER_URL;
   let previousEnabled = process.env.VIZZLY_ENABLED;
   let serverInfo = null;
@@ -110,6 +111,7 @@ describe('Storybook E2E with example-storybook', { skip: !runE2E }, () => {
         }
       );
       tddPort = JSON.parse(stdout).data.port;
+      process.env.VIZZLY_HOME = testDir;
       process.env.VIZZLY_SERVER_URL = `http://localhost:${tddPort}`;
     }
 
@@ -143,6 +145,8 @@ describe('Storybook E2E with example-storybook', { skip: !runE2E }, () => {
           serverUrl: previousServerUrl || null,
           enabled: previousEnabled === 'true',
         });
+        if (previousHome === undefined) delete process.env.VIZZLY_HOME;
+        else process.env.VIZZLY_HOME = previousHome;
         if (previousServerUrl === undefined)
           delete process.env.VIZZLY_SERVER_URL;
         else process.env.VIZZLY_SERVER_URL = previousServerUrl;

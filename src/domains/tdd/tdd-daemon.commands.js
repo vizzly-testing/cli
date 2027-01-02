@@ -1,11 +1,18 @@
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, unlinkSync } from 'node:fs';
+import { existsSync, mkdirSync, unlinkSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import {
   assertArtifactPath,
+  createArtifactFiles,
   writeArtifactSync,
 } from '../../shared/artifact-files.js';
 import { withTimeout } from '../../shared/async-utils.js';
+import { captureProcessEnv } from '../../shared/capture-environment.js';
+import {
+  captureWarning,
+  readCaptureToken,
+  verifyCaptureServer,
+} from '../../shared/capture-session.js';
 import * as output from '../../shared/output.js';
 import { getServerRegistry } from './server-registry.js';
 import { tddCommand } from './tdd.commands.js';
@@ -60,9 +67,7 @@ export function readLocalDaemonInfo(directory = process.cwd(), deps = {}) {
   let { serverFile } = getLocalDaemonFiles(directory);
   let fileExists = deps.existsSync || existsSync;
   let readFile =
-    deps.readFileSync ||
-    ((path, encoding) =>
-      readFileSync(assertArtifactPath(directory, path), encoding));
+    deps.readFileSync || createArtifactFiles(directory).readFileSync;
 
   if (!fileExists(serverFile)) {
     return null;
@@ -73,7 +78,7 @@ export function readLocalDaemonInfo(directory = process.cwd(), deps = {}) {
     let port = parsePositiveInteger(info.port);
     let pid = parsePositiveInteger(info.pid);
 
-    if (!port) {
+    if (!port || port > 65535) {
       return null;
     }
 
@@ -592,6 +597,9 @@ export async function runDaemonChild(options = {}, globalOptions = {}) {
     writeArtifactSync(process.cwd(), logFile, '');
     output.configure({
       logFile,
+      // The startup process closes its stderr pipe when it exits. Keep
+      // recording captures in server.log without writing to that closed pipe.
+      silent: true,
       json: globalOptions.json,
       verbose: globalOptions.verbose,
       color: !globalOptions.noColor,
@@ -793,6 +801,7 @@ export async function tddStopCommand(options = {}, globalOptions = {}) {
  * @param {Object} globalOptions - Global CLI options
  */
 function printRunningStatus({
+  warning,
   serverInfo,
   port,
   pid,
@@ -804,6 +813,7 @@ function printRunningStatus({
   if (globalOptions.json) {
     output.data({
       running: true,
+      captureWarning: warning,
       port,
       pid,
       uptimeMs,
@@ -825,6 +835,7 @@ function printRunningStatus({
     style: 'branded',
   });
 
+  if (warning) output.error(warning.message);
   if (globalOptions.verbose && pid) {
     output.blank();
     output.print(`  ${colors.brand.textTertiary('PID:')} ${pid}`);
@@ -895,6 +906,7 @@ export async function tddStatusCommand(options = {}, globalOptions = {}) {
       let dashboardUrl = buildDashboardUrl(target.port);
 
       printRunningStatus({
+        warning: health.captureWarning,
         serverInfo: target.serverInfo,
         port: target.port,
         pid,
@@ -945,6 +957,9 @@ async function isServerRunning(port = 47392) {
  */
 async function checkServerHealth(port = 47392) {
   try {
+    let token = readCaptureToken(port);
+    if (!token) return { running: false };
+    await verifyCaptureServer(`http://127.0.0.1:${port}`, token);
     let response = await fetch(`http://127.0.0.1:${port}/health`, {
       redirect: 'error',
       signal: AbortSignal.timeout(2000),
@@ -952,6 +967,7 @@ async function checkServerHealth(port = 47392) {
     let data = await response.json();
     return {
       running: response.ok,
+      captureWarning: captureWarning(data.captureWarning?.rejected),
       port: data.port,
       uptime: data.uptime,
       pid: data.pid,
@@ -970,6 +986,7 @@ function openDashboard(port = 47392) {
   let { command, args } = buildOpenDashboardCommand(url);
 
   spawn(command, args, {
+    env: captureProcessEnv(),
     detached: true,
     stdio: 'ignore',
   }).unref();

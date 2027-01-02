@@ -32,6 +32,8 @@ test('the published package supports imports, setup, capture and static reportin
   delete env.VIZZLY_TOKEN;
   delete env.VIZZLY_API_KEY;
   delete env.VIZZLY_SERVER_URL;
+  delete env.VIZZLY_CAPTURE_TOKEN;
+  delete env.VIZZLY_ENABLED;
   let packed = JSON.parse(
     execFileSync(
       'npm',
@@ -159,7 +161,64 @@ test('the published package supports imports, setup, capture and static reportin
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ name: 'packed-capture', image, type: 'base64' }),
     });
-    assert.equal(response.status, 200, await response.text());
+    assert.equal(response.status, 401);
+    let client = pathToFileURL(
+      join(packageRoot, manifest.exports['./client'].import)
+    );
+    // Older CLIs leave a project marker or pass the URL to a child process.
+    for (let inherited of [
+      {},
+      { VIZZLY_SERVER_URL: `http://localhost:${port}`, VIZZLY_ENABLED: 'true' },
+    ]) {
+      let unverified = spawnSync(
+        process.execPath,
+        [
+          '--input-type=module',
+          '-e',
+          `
+        import { resolveCaptureServer, vizzlyScreenshot } from '${client}';
+        import { readFileSync } from 'node:fs';
+        resolveCaptureServer();
+        await vizzlyScreenshot('unverified', readFileSync(0));
+        `,
+        ],
+        {
+          cwd: workspace,
+          env: {
+            ...env,
+            ...inherited,
+            VIZZLY_HOME: join(directory, 'no-session'),
+          },
+          input: Buffer.from(image, 'base64'),
+          encoding: 'utf8',
+        }
+      );
+      assert.equal(unverified.status, 0, unverified.stderr);
+      assert.equal(
+        unverified.stderr.match(/Screenshot capture unavailable/g)?.length,
+        1
+      );
+      assert.match(
+        unverified.stderr,
+        /Update @vizzly-testing\/cli.*restart.*rerun/
+      );
+    }
+    let after = JSON.parse(cli(['--json', 'tdd', 'status']).stdout);
+    assert.equal(after.data.captureWarning.rejected, 1);
+
+    execFileSync(
+      process.execPath,
+      [
+        '--input-type=module',
+        '-e',
+        `
+      import { vizzlyScreenshot } from '${client}';
+      import { readFileSync } from 'node:fs';
+      await vizzlyScreenshot('packed-capture',readFileSync(0));
+    `,
+      ],
+      { cwd: workspace, env, input: Buffer.from(image, 'base64') }
+    );
     let report = JSON.parse(
       readFileSync(join(workspace, '.vizzly/report-data.json'), 'utf8')
     );

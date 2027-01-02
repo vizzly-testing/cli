@@ -3,6 +3,18 @@
 Capture screenshots of your Storybook stories and review changes with Vizzly.
 Your static build must include `index.json` and `iframe.html`.
 
+## Upgrade to 0.9.0
+
+Stop any running TDD server with `pnpm exec vizzly tdd stop`. Update both
+packages in the project that runs your tests.
+
+```bash
+pnpm add -D @vizzly-testing/cli@0.42.0 @vizzly-testing/storybook@0.9.0
+```
+
+Restart your local server with `pnpm exec vizzly tdd start --open`.
+Run `pnpm exec vizzly storybook ./storybook-static` and check a story in the dashboard.
+
 ## Get started
 
 You need Node.js 22.18+ on Node 22, or Node.js 24+.

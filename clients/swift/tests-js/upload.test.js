@@ -161,7 +161,7 @@ describe('Swift preview uploads', () => {
     });
   });
 
-  it('discovers only a live TDD server', async () => {
+  it('rejects a healthy HTTP listener without a private Vizzly session', async () => {
     let root = await mkdtemp(join(tmpdir(), 'vizzly-swift-upload-'));
     temporaryPaths.push(root);
     let nested = join(root, 'ios', 'Example');
@@ -177,10 +177,7 @@ describe('Swift preview uploads', () => {
       JSON.stringify({ port: String(port) })
     );
 
-    assert.equal(
-      await findLocalTddServer([nested]),
-      `http://localhost:${port}`
-    );
+    assert.equal(await findLocalTddServer([nested]), null);
 
     await servers.pop()[Symbol.asyncDispose]();
     assert.equal(await findLocalTddServer([nested]), null);

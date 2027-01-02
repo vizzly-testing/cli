@@ -27,7 +27,8 @@ async function startSettingsServer(
         : {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(body),
+            body: body instanceof ReadableStream ? body : JSON.stringify(body),
+            duplex: 'half',
           }
     );
     return { status: response.status, body: await response.json() };
@@ -60,6 +61,55 @@ describe('dashboard settings API', () => {
         else process.env[key] = value;
       }
       await rm(project, { recursive: true, force: true });
+    });
+  });
+
+  it('counts streamed bytes and leaves saved settings alone when over the limit', async t => {
+    let request = await startSettingsServer(t, project);
+    function settings(threshold, size) {
+      let data = Buffer.from(JSON.stringify({ comparison: { threshold } }));
+      return new ReadableStream({
+        start(controller) {
+          controller.enqueue(data);
+          controller.enqueue(Buffer.alloc(size - data.length, 32));
+          controller.close();
+        },
+      });
+    }
+    let limit = 1024 * 1024;
+    assert.equal((await request('/project', settings(3, limit))).status, 200);
+    assert.deepEqual(await request('/project', settings(8, limit + 1)), {
+      status: 413,
+      body: { error: 'Request body is too large' },
+    });
+    assert.equal(
+      (await request('/project')).body.config.comparison.threshold,
+      3
+    );
+  });
+
+  it('rejects oversized requests and updates outside the dashboard fields', async t => {
+    let request = await startSettingsServer(t, project);
+    for (let scope of ['/project', '/global']) {
+      for (let body of [
+        { plugins: ['fixture'] },
+        { apiUrl: 'https://example.test' },
+        { server: { port: 70000 } },
+        { comparison: { threshold: 2, unknown: true } },
+        { build: { name: {} } },
+      ])
+        assert.equal((await request(scope, body)).status, 400);
+      assert.equal(
+        (await request(scope, { build: { name: 'a'.repeat(1024 * 1024) } }))
+          .status,
+        413
+      );
+    }
+    await assert.rejects(readFile(join(project, '.vizzlyrc.json')), {
+      code: 'ENOENT',
+    });
+    await assert.rejects(readFile(join(home, 'config.json')), {
+      code: 'ENOENT',
     });
   });
 

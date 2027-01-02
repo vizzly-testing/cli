@@ -31,7 +31,6 @@ export default defineConfig({
             '--no-sandbox',
             '--disable-setuid-sandbox',
             '--disable-dev-shm-usage',
-            '--disable-web-security',
             '--max_old_space_size=4096',
           ]
         : [],

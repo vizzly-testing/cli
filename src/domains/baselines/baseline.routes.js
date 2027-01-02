@@ -5,6 +5,7 @@
 
 import { parseJsonBody } from '../../adapters/http/middleware/json-parser.js';
 import {
+  sendBodyTooLarge,
   sendError,
   sendServiceUnavailable,
   sendSuccess,
@@ -52,6 +53,7 @@ async function handleComparisonAction({
     });
     return true;
   } catch (error) {
+    if (sendBodyTooLarge(res, error)) return true;
     if (error.code === 'NOT_FOUND') {
       sendError(res, 404, error.message);
     } else {
@@ -159,6 +161,7 @@ async function handleBaselineDownload({ req, res, tddService, authService }) {
     });
     return true;
   } catch (error) {
+    if (sendBodyTooLarge(res, error)) return true;
     output.error('Error downloading baselines:', error);
     sendError(res, error.context?.status || 500, error.message);
     return true;

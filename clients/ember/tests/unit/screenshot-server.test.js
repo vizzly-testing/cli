@@ -1,8 +1,18 @@
 import assert from 'node:assert';
-import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, it } from 'node:test';
+import {
+  handleCaptureAuth,
+  newCaptureToken,
+} from '../../../../src/shared/capture-session.js';
 import {
   clearServerInfoCache,
   getPage,
@@ -15,6 +25,7 @@ import {
 describe('screenshot-server', () => {
   let server = null;
   let originalVizzlyServerUrl = process.env.VIZZLY_SERVER_URL;
+  let originalCaptureToken = process.env.VIZZLY_CAPTURE_TOKEN;
   let originalVizzlyToken = process.env.VIZZLY_TOKEN;
 
   afterEach(async () => {
@@ -27,6 +38,11 @@ describe('screenshot-server', () => {
       delete process.env.VIZZLY_SERVER_URL;
     } else {
       process.env.VIZZLY_SERVER_URL = originalVizzlyServerUrl;
+    }
+    if (originalCaptureToken === undefined) {
+      delete process.env.VIZZLY_CAPTURE_TOKEN;
+    } else {
+      process.env.VIZZLY_CAPTURE_TOKEN = originalCaptureToken;
     }
     if (originalVizzlyToken === undefined) {
       delete process.env.VIZZLY_TOKEN;
@@ -392,6 +408,7 @@ describe('screenshot-server', () => {
 
   describe('getServerInfo()', () => {
     let testDir = join(process.cwd(), '.vizzly-test-temp');
+    let previousHome = process.env.VIZZLY_HOME;
 
     beforeEach(() => {
       // Clear the cached server info before each test
@@ -403,7 +420,21 @@ describe('screenshot-server', () => {
       }
     });
 
+    beforeEach(() => {
+      process.env.VIZZLY_HOME = join(testDir, 'private');
+      mkdirSync(join(process.env.VIZZLY_HOME, 'capture'), { recursive: true });
+      for (let port of [47392, 47393]) {
+        writeFileSync(
+          join(process.env.VIZZLY_HOME, 'capture', `${port}.json`),
+          JSON.stringify({ project: testDir, token: 'e'.repeat(64) }),
+          { mode: 0o600 }
+        );
+      }
+    });
+
     afterEach(() => {
+      if (previousHome === undefined) delete process.env.VIZZLY_HOME;
+      else process.env.VIZZLY_HOME = previousHome;
       // Clear cache after tests
       clearServerInfoCache();
 
@@ -437,6 +468,43 @@ describe('screenshot-server', () => {
         process.chdir(originalCwd);
       }
     });
+
+    for (let state of ['invalid', 'linked']) {
+      it(`skips ${state} child metadata and uses the parent server settings`, () => {
+        delete process.env.VIZZLY_SERVER_URL;
+        let child = join(testDir, 'child');
+        mkdirSync(join(child, '.vizzly'), { recursive: true });
+        mkdirSync(join(testDir, '.vizzly'));
+        writeFileSync(
+          join(testDir, '.vizzly/server.json'),
+          JSON.stringify({ port: 47392, failOnDiff: true })
+        );
+        let file = join(child, '.vizzly/server.json');
+        if (state === 'linked') {
+          let other = join(testDir, 'other.json');
+          writeFileSync(
+            other,
+            JSON.stringify({ port: 4444, failOnDiff: false })
+          );
+          symlinkSync(other, file);
+        } else {
+          writeFileSync(
+            file,
+            JSON.stringify({ port: 65536, failOnDiff: false })
+          );
+        }
+        let original = process.cwd();
+        try {
+          process.chdir(child);
+          assert.deepStrictEqual(getServerInfo(), {
+            url: 'http://localhost:47392',
+            failOnDiff: true,
+          });
+        } finally {
+          process.chdir(original);
+        }
+      });
+    }
 
     it('reads failOnDiff from server.json when present', () => {
       // Create a temporary .vizzly directory with server.json
@@ -514,7 +582,10 @@ describe('screenshot-server', () => {
 
 function startFakeVizzlyServer(onPayload = () => {}) {
   return new Promise((resolve, reject) => {
+    let token = newCaptureToken();
+    process.env.VIZZLY_CAPTURE_TOKEN = token;
     let server = createServer((req, res) => {
+      if (handleCaptureAuth(req, res, req.url, token)) return;
       if (req.method !== 'POST' || req.url !== '/screenshot') {
         res.writeHead(404);
         res.end();

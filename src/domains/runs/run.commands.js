@@ -28,6 +28,7 @@ import {
   uploadDestinationInfo,
 } from '../projects/upload-destination.service.js';
 import { createUploader as defaultCreateUploader } from '../uploads/upload.service.js';
+import { serializeRunStatus } from './run.serializers.js';
 import {
   finalizeBuild as defaultFinalizeBuild,
   runTests as defaultRunTests,
@@ -403,7 +404,7 @@ export async function runCommand(
         if (globalOptions.json) {
           output.data({
             buildId: result.buildId,
-            status: 'incomplete',
+            ...serializeRunStatus('incomplete', result.captureWarning),
             screenshotsCaptured: result.screenshotsCaptured,
             uploads: result.uploads,
             error: { code: 'SCREENSHOT_UPLOAD_FAILED', message },
@@ -432,7 +433,7 @@ export async function runCommand(
         let jsonResult = {
           destination: uploadDestinationInfo(config.uploadDestination),
           buildId: result.buildId,
-          status: 'completed',
+          ...serializeRunStatus('completed', result.captureWarning),
           url: displayUrl,
           screenshotsCaptured: result.screenshotsCaptured || 0,
           ...(result.uploads ? { uploads: result.uploads } : {}),
@@ -450,7 +451,7 @@ export async function runCommand(
         return { success: true, result };
       }
 
-      if (!globalOptions.json) {
+      if (!globalOptions.json && !result.captureWarning) {
         output.complete('Test run completed');
       }
 
@@ -500,7 +501,7 @@ export async function runCommand(
           let executionTimeMs = Date.now() - startTime;
           output.data({
             buildId: buildId || null,
-            status: 'failed',
+            ...serializeRunStatus('failed', error.captureWarning),
             ...(error.uploads ? { uploads: error.uploads } : {}),
             error: {
               code: error.code,
@@ -580,7 +581,7 @@ export async function runCommand(
           let jsonResult = {
             destination: uploadDestinationInfo(config.uploadDestination),
             buildId: result.buildId,
-            status: buildResult.status,
+            ...serializeRunStatus(buildResult.status, result.captureWarning),
             url: displayUrl,
             screenshotsCaptured: result.screenshotsCaptured || 0,
             ...(result.uploads ? { uploads: result.uploads } : {}),
@@ -606,7 +607,11 @@ export async function runCommand(
           return { success: exitCode === 0, exitCode, result: jsonResult };
         }
 
-        output.success('Build processing completed');
+        if (result.captureWarning) {
+          output.stopSpinner();
+        } else {
+          output.success('Build processing completed');
+        }
 
         // Exit with appropriate code based on comparison results
         if (buildResult.failedComparisons > 0) {
@@ -637,7 +642,7 @@ export async function runCommand(
       };
       let unavailableResult = {
         buildId: result.buildId || null,
-        status: buildStatus,
+        ...serializeRunStatus(buildStatus, result.captureWarning),
         testsPassed: true,
         error: errorDetails,
         executionTimeMs: Date.now() - (startTime || Date.now()),

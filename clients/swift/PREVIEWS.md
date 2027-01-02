@@ -27,7 +27,7 @@ pnpm add --save-dev @vizzly-testing/cli @vizzly-testing/swift
 ```
 
 In Xcode, add `https://github.com/vizzly-testing/cli` as a Swift Package
-dependency. Choose **Exact Version** `0.1.1`, then add `VizzlyPreviewRuntime`
+dependency. Choose **Exact Version** `0.1.4`, then add `VizzlyPreviewRuntime`
 to the app target with **Embed & Sign**.
 
 Install the runtime once in the app initializer:

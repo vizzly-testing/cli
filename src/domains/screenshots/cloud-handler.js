@@ -1,8 +1,7 @@
 import { Buffer } from 'node:buffer';
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
 import * as output from '../../shared/output.js';
 import { uploadScreenshot as defaultUploadScreenshot } from './cloud-screenshots.js';
+import { readCaptureFile } from './image-files.js';
 import { detectImageInputType } from './image-input.js';
 import { normalizeScreenshotOptions } from './screenshot-options.js';
 
@@ -20,7 +19,10 @@ import { normalizeScreenshotOptions } from './screenshot-options.js';
  */
 export let createApiHandler = (
   client,
-  { uploadScreenshot = defaultUploadScreenshot } = {}
+  {
+    uploadScreenshot = defaultUploadScreenshot,
+    workingDir = process.cwd(),
+  } = {}
 ) => {
   let captures = [];
   let uploadPromises = [];
@@ -107,16 +109,7 @@ export let createApiHandler = (
     try {
       if (!client) throw new Error('API client not available');
       if (inputType === 'file-path') {
-        let filePath = resolve(image.replace('file://', ''));
-        try {
-          imageBuffer = readFileSync(filePath);
-        } catch (error) {
-          throw new Error(
-            error.code === 'ENOENT'
-              ? `Screenshot file not found: ${filePath}`
-              : `Failed to read screenshot file: ${error.message}`
-          );
-        }
+        imageBuffer = await readCaptureFile(workingDir, image);
       } else if (inputType === 'base64') {
         imageBuffer = Buffer.from(image, 'base64');
       } else {

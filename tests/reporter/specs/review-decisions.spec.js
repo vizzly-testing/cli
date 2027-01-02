@@ -218,6 +218,7 @@ test.describe('Review Decisions', () => {
       );
       expect(rejected.ok()).toBe(true);
       let captured = await page.request.post(`${reporter.url}/screenshot`, {
+        headers: { 'x-vizzly-capture': reporter.captureToken },
         data: {
           name: 'late-arrival',
           image: contents.toString('base64'),

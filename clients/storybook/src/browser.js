@@ -3,6 +3,7 @@
  * Core functions for launching and managing browsers
  */
 
+import * as client from '@vizzly-testing/cli/client';
 import { chromium, firefox, webkit } from 'playwright-core';
 
 let browsers = { chromium, firefox, webkit };
@@ -75,6 +76,7 @@ export async function launchBrowser(options = {}, dependencies = {}) {
 
   try {
     let browser = await browserType.launch({
+      env: client.captureProcessEnv(),
       headless,
       args: launchArgs,
     });

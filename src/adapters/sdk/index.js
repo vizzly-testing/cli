@@ -23,6 +23,10 @@ import {
 } from '../../domains/screenshots/screenshot-server.js';
 import { createTDDService } from '../../domains/tdd/tdd.service.js';
 import { createUploader } from '../../domains/uploads/upload.service.js';
+import {
+  newCaptureToken,
+  verifyCaptureServer,
+} from '../../shared/capture-session.js';
 import * as output from '../../shared/output.js';
 import { VizzlyError } from '../../shared/vizzly-error.js';
 
@@ -121,6 +125,7 @@ function createLocalBuildManager() {
 }
 
 function createLocalScreenshotServer(config, buildManager, options = {}) {
+  let captureToken;
   let server = null;
   let deps = {
     createHttpServer: options.createHttpServer || createServer,
@@ -132,6 +137,7 @@ function createLocalScreenshotServer(config, buildManager, options = {}) {
 
   return {
     async start() {
+      captureToken = newCaptureToken();
       server = await startScreenshotServer({
         config,
         requestHandler: (req, res) =>
@@ -139,6 +145,7 @@ function createLocalScreenshotServer(config, buildManager, options = {}) {
             req,
             res,
             deps: {
+              captureToken,
               buildManager,
               createError: deps.createError,
               output: deps.output,
@@ -149,10 +156,14 @@ function createLocalScreenshotServer(config, buildManager, options = {}) {
     },
 
     async stop() {
+      captureToken = null;
       await stopScreenshotServer({ server, deps: { output: deps.output } });
       server = null;
     },
 
+    captureHeaders(url) {
+      return verifyCaptureServer(url, captureToken);
+    },
     isRunning() {
       return Boolean(server?.listening);
     },
@@ -354,13 +365,15 @@ export class VizzlySDK extends EventEmitter {
       normalizedOptions
     );
     // POST to the local screenshot server
-    let serverUrl = `http://localhost:${this.config.server?.port || 3000}`;
+    let serverUrl = `http://127.0.0.1:${this.config.server?.port || 3000}`;
     let fetchFn = this.services.fetch || fetch;
 
     try {
       let response = await fetchFn(`${serverUrl}/screenshot`, {
         method: 'POST',
+        redirect: 'error',
         headers: {
+          ...(await this.server.captureHeaders?.(serverUrl)),
           'Content-Type': 'application/json',
         },
         body: JSON.stringify(screenshotData),

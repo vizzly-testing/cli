@@ -5,6 +5,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { runCLI } from '../../helpers/cli-runner.js';
 
 let buildId = '73364d47-c49d-41fd-886b-373c59cc6804';
@@ -209,6 +210,91 @@ describe('commands/run CLI', () => {
     });
   });
 
+  it('preserves the child failure when a legacy capture is rejected', async t => {
+    let cwd = createWorkspace();
+    t.after(() => rmSync(cwd, { recursive: true, force: true }));
+    let fixture = fileURLToPath(
+      new URL('../../fixtures/local-capture.js', import.meta.url)
+    );
+    await withApiServer(async ({ apiUrl }) => {
+      let result = await runCLI(
+        [
+          '--json',
+          'run',
+          `node "${fixture}" legacy-fail`,
+          '--port',
+          String(await getFreePort()),
+        ],
+        { cwd, env: { VIZZLY_API_URL: apiUrl, VIZZLY_TOKEN: 'vzt_test_token' } }
+      );
+      assert.equal(result.code, 7, result.stderr);
+      let { data } = parseSingleJson(result.stdout);
+      assert.equal(data.status, 'failed');
+      assert.equal(data.captureWarning.rejected, 2);
+    });
+  });
+
+  it('reports legacy clients once even when the child ignores capture failures', async t => {
+    let cwd = createWorkspace();
+    t.after(() => rmSync(cwd, { recursive: true, force: true }));
+    let fixture = fileURLToPath(
+      new URL('../../fixtures/local-capture.js', import.meta.url)
+    );
+    await withApiServer(async ({ apiUrl, requests }) => {
+      for (let flags of [
+        ['--json'],
+        ['--json', '--wait'],
+        ['--no-color', '--wait'],
+      ]) {
+        let result = await runCLI(
+          [
+            'run',
+            `node "${fixture}" legacy`,
+            ...flags,
+            '--port',
+            String(await getFreePort()),
+          ],
+          {
+            cwd,
+            env: { VIZZLY_API_URL: apiUrl, VIZZLY_TOKEN: 'vzt_test_token' },
+          }
+        );
+        assert.equal(result.code, 0, result.stderr);
+        if (flags.includes('--json')) {
+          let { data } = parseSingleJson(result.stdout);
+          assert.equal(data.status, 'incomplete');
+          assert.equal(data.captureWarning.rejected, 2);
+          assert.equal(data.screenshotsCaptured, 0);
+          assert.match(data.captureWarning.message, /rerun/i);
+        } else {
+          assert.match(
+            result.stderr,
+            /Finished legacy tests[\s\S]*Screenshot capture incomplete/
+          );
+          assert.match(result.stderr, /rejected 2 screenshot requests/);
+          assert.match(result.stderr, /@vizzly-testing\/cli/);
+          assert.match(result.stderr, /restart.*rerun/i);
+          assert.doesNotMatch(
+            result.stderr,
+            /Test run completed|Build processing completed/
+          );
+          assert.equal(
+            (result.stderr.match(/update.*SDK/gi) ?? []).length,
+            1,
+            result.stderr
+          );
+        }
+      }
+      assert.ok(!requests.some(req => req.url.endsWith('/screenshots')));
+      assert.equal(
+        requests.filter(
+          req => req.method === 'PUT' && req.url.endsWith('/status')
+        ).length,
+        3
+      );
+    });
+  });
+
   it('attaches the same tested tree to a parallel build and to its screenshot uploads', async t => {
     let cwd = createWorkspace();
     t.after(() => rmSync(cwd, { recursive: true, force: true }));
@@ -234,15 +320,19 @@ describe('commands/run CLI', () => {
         import.meta.url
       )
     ).toString('base64');
+    let sdk = new URL('../../../dist/index.js', import.meta.url);
+    writeFileSync(
+      join(cwd, '.env'),
+      'VIZZLY_TOKEN=vzt_dotenv_fixture\nVIZZLY_CAPTURE_TOKEN=ignored\n'
+    );
     writeFileSync(
       join(cwd, 'capture.js'),
       `
-      let response = await fetch(process.env.VIZZLY_SERVER_URL + '/screenshot', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: 'Checkout', image: '${image}', type: 'base64' }),
-      });
-      if (!response.ok) throw new Error(await response.text());
+      import { vizzlyScreenshot } from '${sdk}';
+      if (process.env.VIZZLY_TOKEN || process.env.VIZZLY_API_KEY || process.env.TEST_RUNNER_VIZZLY_TOKEN || process.env.SIMCTL_CHILD_VIZZLY_API_KEY) throw new Error('Test command received cloud credentials');
+      if (!process.env.VIZZLY_CAPTURE_TOKEN) throw new Error('Missing capture session');
+      let capture = await vizzlyScreenshot('Checkout', Buffer.from('${image}','base64'));
+      if (!capture) throw new Error('Missing screenshot');
     `
     );
     await withApiServer(async ({ apiUrl, requests }) => {
@@ -255,6 +345,9 @@ describe('commands/run CLI', () => {
             VIZZLY_API_URL: apiUrl,
             VIZZLY_TOKEN: 'vzt_test_token',
             VIZZLY_PR_NUMBER: '42',
+            DOTENV_CONFIG_PATH: join(cwd, '.env'),
+            TEST_RUNNER_VIZZLY_TOKEN: 'runner-secret',
+            SIMCTL_CHILD_VIZZLY_API_KEY: 'simulator-secret',
             VIZZLY_PARALLEL_ID: 'parallel-pr-42',
           },
         }
@@ -669,7 +762,10 @@ describe('commands/run CLI', () => {
     });
   }
 
-  it('preserves an API-reported failed build after the child tests pass', async () => {
+  it('preserves an API-reported failed build and local capture failures together', async () => {
+    let fixture = fileURLToPath(
+      new URL('../../fixtures/local-capture.js', import.meta.url)
+    );
     await withApiServer(
       async ({ apiUrl }) => {
         let cwd = createWorkspace();
@@ -680,7 +776,7 @@ describe('commands/run CLI', () => {
             '--no-color',
             '--json',
             'run',
-            `node -e ${JSON.stringify('process.exit(0)')}`,
+            `node "${fixture}" legacy`,
             '--wait',
             '--port',
             String(port),
@@ -699,6 +795,7 @@ describe('commands/run CLI', () => {
         assert.strictEqual(payload.data.status, 'failed');
         assert.strictEqual(payload.data.testsPassed, true);
         assert.strictEqual(payload.data.error.code, 'BUILD_FAILED');
+        assert.equal(payload.data.captureWarning.rejected, 2);
         assert.match(
           payload.data.error.message,
           /comparison processing failed/

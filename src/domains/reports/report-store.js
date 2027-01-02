@@ -1,29 +1,18 @@
-import {
-  existsSync as defaultExistsSync,
-  readFileSync as defaultReadFileSync,
-  unlinkSync as defaultUnlinkSync,
-} from 'node:fs';
 import { join as defaultJoin } from 'node:path';
-import {
-  assertArtifactPath,
-  writeArtifactSync,
-} from '../../shared/artifact-files.js';
+import { createArtifactFiles } from '../../shared/artifact-files.js';
 import * as defaultOutput from '../../shared/output.js';
 import { createEmptyReport } from './report-state.js';
 
 /** The local report has one lightweight watched file and one heavy-details file. */
 export function createReportStore(workingDir, io = {}) {
   let {
-    existsSync = defaultExistsSync,
-    readFileSync = (path, ...args) =>
-      defaultReadFileSync(assertArtifactPath(workingDir, path), ...args),
-    writeFileSync = (path, contents) =>
-      writeArtifactSync(workingDir, path, contents),
-    unlinkSync = path =>
-      defaultUnlinkSync(assertArtifactPath(workingDir, path)),
+    existsSync,
+    readFileSync,
+    writeFileSync,
+    unlinkSync,
     join = defaultJoin,
     output = defaultOutput,
-  } = io;
+  } = { ...createArtifactFiles(workingDir), ...io };
   let paths = {
     report: join(workingDir, '.vizzly', 'report-data.json'),
     details: join(workingDir, '.vizzly', 'comparison-details.json'),
@@ -55,7 +44,10 @@ export function createReportStore(workingDir, io = {}) {
 
   function readDetails() {
     try {
-      return readJson(paths.details) || {};
+      let details = readJson(paths.details);
+      return details && typeof details === 'object' && !Array.isArray(details)
+        ? details
+        : {};
     } catch (error) {
       output.debug('Failed to read comparison details:', error);
       return {};
@@ -78,6 +70,7 @@ export function createReportStore(workingDir, io = {}) {
 
   function removeDetails(id) {
     let details = readDetails();
+    if (!Object.hasOwn(details, id)) return;
     delete details[id];
     writeFileSync(paths.details, JSON.stringify(details));
   }

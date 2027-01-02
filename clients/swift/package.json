@@ -38,7 +38,7 @@
   ],
   "scripts": {
     "check": "pnpm run lint && pnpm test",
-    "test": "node --test --test-reporter=spec tests-js/*.test.js",
+    "test": "pnpm -w run compile && node --test --test-reporter=spec tests-js/*.test.js",
     "test:previews:e2e": "node scripts/run-preview-e2e.js",
     "lint": "biome check src tests-js scripts package.json",
     "format": "biome format --write src tests-js scripts package.json",
@@ -48,7 +48,7 @@
     "node": "^22.18.0 || >=24.0.0"
   },
   "peerDependencies": {
-    "@vizzly-testing/cli": ">=0.36.0"
+    "@vizzly-testing/cli": ">=0.42.0"
   },
   "publishConfig": {
     "access": "public",

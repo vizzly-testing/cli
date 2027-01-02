@@ -48,6 +48,20 @@ describe('convertPathToUrl', () => {
 });
 
 describe('groupComparisons', () => {
+  it('treats browser labels as data even when they match object member names', () => {
+    let comparison = {
+      name: 'Overview',
+      properties: {
+        browser: 'toString',
+        viewport_width: 320,
+        viewport_height: 640,
+      },
+    };
+    let [group] = groupComparisons([comparison]);
+    assert.deepEqual(JSON.parse(JSON.stringify(group.variants)), {
+      toString: { '320x640': [comparison] },
+    });
+  });
   it('returns empty array for no comparisons', () => {
     let result = groupComparisons([]);
 

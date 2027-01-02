@@ -1,17 +1,46 @@
 import assert from 'node:assert';
-import { existsSync, readFileSync, rmSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, it } from 'node:test';
+import { beforeEach, describe, it } from 'node:test';
 import { browserMappings, configure } from '../../src/testem-config.js';
 
 describe('testem-config', () => {
-  afterEach(() => {
-    // Clean up any playwright.json that was written
-    let playwrightConfig = join(process.cwd(), '.vizzly', 'playwright.json');
-    if (existsSync(playwrightConfig)) {
-      rmSync(playwrightConfig);
-    }
+  beforeEach(t => {
+    let original = process.cwd();
+    let root = mkdtempSync(join(tmpdir(), 'vizzly-testem-'));
+    process.chdir(root);
+    t.after(() => {
+      process.chdir(original);
+      rmSync(root, { recursive: true, force: true });
+    });
   });
+
+  for (let parent of [true, false]) {
+    it(`rejects a linked ${parent ? '.vizzly' : 'playwright.json'} on write and cleanup`, t => {
+      if (!parent && process.platform === 'win32') return t.skip();
+      mkdirSync('other');
+      let target = join(process.cwd(), 'other', 'playwright.json');
+      writeFileSync(target, 'unchanged');
+      if (parent)
+        symlinkSync(join(process.cwd(), 'other'), '.vizzly', 'junction');
+      else {
+        mkdirSync('.vizzly');
+        symlinkSync(target, join('.vizzly', 'playwright.json'));
+      }
+      assert.throws(() => configure({}, { headless: true }), /Expected/);
+      assert.throws(() => configure({}), /Expected/);
+      assert.equal(readFileSync(target, 'utf8'), 'unchanged');
+    });
+  }
 
   it('preserves the public browser mappings', () => {
     assert.deepStrictEqual(browserMappings, {

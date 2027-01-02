@@ -5,6 +5,7 @@
 
 import { parseJsonBody } from '../../adapters/http/middleware/json-parser.js';
 import {
+  sendBodyTooLarge,
   sendError,
   sendJson,
 } from '../../adapters/http/middleware/response.js';
@@ -84,10 +85,7 @@ export function createScreenshotRouter({ screenshotHandler, defaultBuildId }) {
         sendJson(res, result.statusCode, result.body);
         return true;
       } catch (error) {
-        if (error.code === 'BODY_TOO_LARGE') {
-          sendError(res, 413, error.message);
-          return true;
-        }
+        if (sendBodyTooLarge(res, error)) return true;
         output.debug('Screenshot processing error:', {
           error: error.message,
           stack: error.stack,

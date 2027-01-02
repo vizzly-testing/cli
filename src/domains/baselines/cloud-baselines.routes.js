@@ -1,5 +1,6 @@
 import { parseJsonBody } from '../../adapters/http/middleware/json-parser.js';
 import {
+  sendBodyTooLarge,
   sendError,
   sendSuccess,
 } from '../../adapters/http/middleware/response.js';
@@ -37,6 +38,7 @@ export function createCloudBaselinesRouter({ projectService }) {
         ...response,
       });
     } catch (error) {
+      if (sendBodyTooLarge(res, error)) return true;
       output.error('Error downloading baselines from cloud:', error);
       sendError(res, error.context?.status || 500, error.message);
     }

@@ -68,6 +68,7 @@ describe('test-support', () => {
       let capturedBody = null;
 
       installBrowserGlobals(async (_url, request) => {
+        assert.equal(request.redirect, 'error');
         capturedBody = JSON.parse(request.body);
         return {
           ok: true,

@@ -11,12 +11,15 @@ screenshot yet, start with the [quick start](QUICKSTART.md).
 1. `VIZZLY_SERVER_URL`
 2. `.vizzly/server.json` in the test runner's current folder
 3. `$HOME/.vizzly/server.json`
-4. A live server on `http://localhost:47392`
+4. A verified session on the default port, `47392`
 
-`vizzly tdd start` writes `.vizzly/server.json` in your project. An iOS test
-runner may have a different current folder and home directory. For a custom
-port, set `VIZZLY_SERVER_URL` in the test runner's environment to the printed
-server URL; don't rely on it finding the project file.
+Update the Swift SDK and CLI together for local capture authentication.
+The current CLI passes the session to Xcode when you launch tests with
+`vizzly tdd run`. This also works with custom ports. For separate terminal
+runs, the CLI and runner need access to the same private Vizzly directory.
+The SDK also checks the Simulator host's home directory. Older CLIs do not
+provide a verifiable session. The SDK skips local screenshots until you
+update the CLI and restart the server.
 
 ## Capture options
 
@@ -87,7 +90,7 @@ shared client; creating another client doesn't change their settings.
 If you already have PNG `Data`, send it with the core `Vizzly` product:
 
 ```swift
-let client = VizzlyClient(serverUrl: "http://localhost:47392")
+let client = VizzlyClient()
 
 client.screenshot(
     name: "rendered-card",
@@ -98,12 +101,10 @@ client.screenshot(
 
 ## Cloud CI
 
-Save `VIZZLY_TOKEN` as a CI secret. `vizzly run` creates a cloud build and gives
-its child command `VIZZLY_SERVER_URL` and `VIZZLY_BUILD_ID`. Your Xcode test
-plan or launcher must pass those values to the UI test runner, where the SDK
-runs. The CLI doesn't configure that forwarding for you.
-
-Once your runner receives both values, wrap the test command:
+Save `VIZZLY_TOKEN` as a CI secret. `vizzly run` creates the cloud build
+and passes the test command a local capture session. It sets the Xcode test
+runner and Simulator environment variables for local capture automatically.
+Keep the project token in the CLI process.
 
 ```yaml
 - name: Run visual UI tests
@@ -115,8 +116,8 @@ Once your runner receives both values, wrap the test command:
 ```
 
 Check `VizzlyClient.shared.info` in the runner to confirm the server URL and
-build ID. Wrapping `xcodebuild` alone hasn't been verified to deliver them to
-an iOS UI test runner. See [CI checks](../../README.md#run-in-ci) to make cloud
+build ID. Use the current CLI so the Xcode test runner receives the local
+session automatically. See [CI checks](../../README.md#run-in-ci) to make cloud
 visual differences fail the CI job.
 
 ## Troubleshooting
@@ -124,7 +125,10 @@ visual differences fail the CI job.
 ### The test passes but no screenshot appears
 
 - Run `pnpm exec vizzly tdd status`.
+- Update the Swift package and CLI together, then restart the TDD server and
+  Xcode test runner.
 - Check that `.vizzly/server.json` exists under the project.
+- Try `vizzly tdd run` to pass the session to Xcode automatically.
 - Print `VizzlyClient.shared.info` from the test.
 - Make sure the Mac or Simulator can reach the server URL.
 

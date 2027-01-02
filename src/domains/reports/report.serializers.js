@@ -68,7 +68,7 @@ export let groupComparisons = comparisons => {
       let devices = Array.from(group.devices);
 
       // Build variants structure (browser -> viewport -> comparisons)
-      let variants = {};
+      let variants = Object.create(null);
       group.comparisons.forEach(comp => {
         let browser = comp.properties?.browser || null;
         let viewport =
@@ -76,7 +76,7 @@ export let groupComparisons = comparisons => {
             ? `${comp.properties.viewport_width}x${comp.properties.viewport_height}`
             : null;
 
-        if (!variants[browser]) variants[browser] = {};
+        if (!variants[browser]) variants[browser] = Object.create(null);
         if (!variants[browser][viewport]) variants[browser][viewport] = [];
         variants[browser][viewport].push(comp);
       });

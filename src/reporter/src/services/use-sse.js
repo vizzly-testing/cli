@@ -6,7 +6,7 @@ export { SSE_STATE };
 
 /**
  * Read SSE connection state from the singleton provider.
- * @returns {{ state: string, error: Error|null }}
+ * @returns {{ state: string, error: Error|null, captureWarning: string|null }}
  */
 export function useSSEState() {
   let context = useContext(SSEContext);

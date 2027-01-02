@@ -8,22 +8,17 @@
  * - Baseline counts
  */
 
-import { existsSync, readFileSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-
-function getGlobalConfigPath() {
-  return join(
-    process.env.VIZZLY_HOME || join(homedir(), '.vizzly'),
-    'config.json'
-  );
-}
+import {
+  filesystemRoot,
+  readArtifactSync,
+} from '../../shared/artifact-files.js';
+import { getGlobalConfigPath } from '../../shared/global-config.js';
 
 function readJsonFile(path) {
   try {
-    if (existsSync(path)) {
-      return JSON.parse(readFileSync(path, 'utf8'));
-    }
+    return JSON.parse(readArtifactSync(filesystemRoot(path), path, 'utf8'));
   } catch {
     // Optional context should never block the command that is rendering it.
   }

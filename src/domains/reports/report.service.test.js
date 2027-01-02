@@ -302,8 +302,21 @@ describe('services/static-report-generator', () => {
       let { result } = await generateInjectedStaticReport(tempDir);
 
       assert.strictEqual(result.success, false);
-      assert.match(result.error, /linked directory/);
+      assert.match(result.error, /linked/);
       assert.ok(!existsSync(join(outside, 'index.html')));
+    });
+
+    it('checks parent directories before creating an explicit report destination', async t => {
+      setupMockVizzlyDir(tempDir);
+      let outside = createTempDir();
+      t.after(() => cleanupTempDir(outside));
+      symlinkSync(outside, join(tempDir, 'alias'), 'junction');
+      let { result } = await generateInjectedStaticReport(tempDir, {
+        outputDir: join(tempDir, 'alias', 'export'),
+      });
+      assert.equal(result.success, false);
+      assert.match(result.error, /linked/);
+      assert.equal(existsSync(join(outside, 'export')), false);
     });
 
     it('writes only local image URLs with portable, encoded paths', async t => {
@@ -317,7 +330,7 @@ describe('services/static-report-generator', () => {
           comparisons: [
             {
               id: 'report-images',
-              name: 'Checkout',
+              name: 'Checkout <em>draft</em>',
               status: 'failed',
               baseline: 'https://images.example.test/baseline.png',
               current: '/images/current\\café #1.png',
@@ -334,6 +347,9 @@ describe('services/static-report-generator', () => {
 
       assert.strictEqual(result.success, true, result.error);
       let html = readFileSync(result.reportPath, 'utf8');
+      assert.match(html, /Content-Security-Policy[^>]*script-src 'none'/);
+      assert.match(html, /Checkout &lt;em&gt;draft&lt;\/em&gt;/);
+      assert.doesNotMatch(html, /Checkout <em>/);
       assert.doesNotMatch(html, /images\.example\.test/);
       assert.ok(html.includes('./images/current/caf%C3%A9%20%231.png'));
       assert.ok(html.includes('./images/diffs/caf%C3%A9%20%231%20100%25.png'));

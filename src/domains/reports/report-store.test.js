@@ -50,7 +50,10 @@ async function startWorkspace(t) {
       body
         ? {
             method: 'POST',
-            headers: { 'content-type': 'application/json' },
+            headers: {
+              'content-type': 'application/json',
+              'x-vizzly-capture': server.getCaptureToken(),
+            },
             body: JSON.stringify(body),
           }
         : undefined

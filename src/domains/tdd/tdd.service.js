@@ -8,16 +8,8 @@
  * See src/domains/screenshots/screenshot-identity.js for details.
  */
 
-import {
-  existsSync as defaultExistsSync,
-  mkdirSync as defaultMkdirSync,
-  readFileSync as defaultReadFileSync,
-} from 'node:fs';
 import { compareSync } from '@vizzly-testing/honeydiff';
-import {
-  assertArtifactPath,
-  writeArtifactSync,
-} from '../../shared/artifact-files.js';
+import { createArtifactFiles } from '../../shared/artifact-files.js';
 import { colors as defaultColors } from '../../shared/colors.js';
 import { fetchWithTimeout as defaultFetchWithTimeout } from '../../shared/fetch-utils.js';
 import { getDefaultBranch as defaultGetDefaultBranch } from '../../shared/git.js';
@@ -111,14 +103,7 @@ export class TddService {
       colors: defaultColors,
       validatePathSecurity: defaultValidatePathSecurity,
       initializeDirectories: defaultInitializeDirectories,
-      fs: {
-        existsSync: defaultExistsSync,
-        mkdirSync: defaultMkdirSync,
-        readFileSync: (path, ...args) =>
-          defaultReadFileSync(assertArtifactPath(workingDir, path), ...args),
-        writeFileSync: (path, contents) =>
-          writeArtifactSync(workingDir, path, contents),
-      },
+      fs: createArtifactFiles(workingDir),
       api: {
         createApiClient: defaultCreateApiClient,
         getTddBaselines: defaultGetTddBaselines,

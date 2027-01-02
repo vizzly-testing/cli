@@ -4,8 +4,7 @@
  * Uses a tab pool for efficient browser tab management
  */
 
-import { existsSync, readFileSync } from 'node:fs';
-import { dirname, join, parse } from 'node:path';
+import * as client from '@vizzly-testing/cli/client';
 import { closeBrowser, launchBrowser } from './browser.js';
 import { loadConfig } from './config.js';
 import { discoverStories } from './crawler.js';
@@ -13,40 +12,20 @@ import { createTabPool } from './pool.js';
 import { startStaticServer, stopStaticServer } from './server.js';
 import { generateTasks, processAllTasks } from './tasks.js';
 
-/**
- * Check if TDD mode is available
- * @returns {Promise<boolean>} True if TDD server is running
- */
 async function isTddModeAvailable() {
-  try {
-    // Look for .vizzly/server.json
-    let currentDir = process.cwd();
-    let root = parse(currentDir).root;
-
-    while (currentDir !== root) {
-      let serverJsonPath = join(currentDir, '.vizzly', 'server.json');
-
-      if (existsSync(serverJsonPath)) {
-        try {
-          let serverInfo = JSON.parse(readFileSync(serverJsonPath, 'utf8'));
-          if (serverInfo.port) {
-            // Try to ping the server
-            let response = await fetch(
-              `http://localhost:${serverInfo.port}/health`
-            );
-            return response.ok;
-          }
-        } catch {
-          // Invalid JSON or server not responding
-        }
-      }
-      currentDir = dirname(currentDir);
-    }
-  } catch {
-    // Error checking for TDD mode
+  if (typeof client.resolveCaptureServer !== 'function') {
+    throw new Error(
+      'This integration requires local screenshot authentication. Update @vizzly-testing/cli to 0.42.0 or later in your test project, then restart the test runner and any TDD server.'
+    );
   }
-
-  return false;
+  let server = client.resolveCaptureServer({ serverUrl: null });
+  if (!server) return false;
+  try {
+    await server.verify();
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /**

@@ -5,7 +5,9 @@ import {
   mkdtempSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -306,6 +308,29 @@ describe('cli/tdd screenshots', () => {
       assert.match(ambiguous.stderr, /More than one screenshot is named/);
     });
   });
+
+  for (let filename of ['report-data.json', 'comparison-details.json']) {
+    it(`rejects linked ${filename} before changing baselines`, async t => {
+      if (process.platform === 'win32') return t.skip();
+      await withWorkspace(async ({ root, primary }) => {
+        let file = join(root, '.vizzly', filename);
+        let original = join(root, 'original.json');
+        let metadata = join(root, '.vizzly', 'baselines', 'metadata.json');
+        let before = readFileSync(metadata);
+        let content = readFileSync(file);
+        renameSync(file, original);
+        symlinkSync(original, file);
+        let result = await runCLI(
+          ['--no-color', 'tdd', 'screenshots', 'accept', primary.id],
+          { cwd: root }
+        );
+        assert.equal(result.code, 1);
+        assert.match(result.stderr, /linked/);
+        assert.deepEqual(readFileSync(original), content);
+        assert.deepEqual(readFileSync(metadata), before);
+      });
+    });
+  }
 
   it('accepts one capture as baseline and preserves other local baselines', async () => {
     await withWorkspace(async workspace => {

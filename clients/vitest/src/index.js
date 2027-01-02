@@ -47,47 +47,23 @@
  * })
  */
 
-import { existsSync, readFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
-import { getVizzlyInfo } from '@vizzly-testing/cli/client';
+import { resolve } from 'node:path';
+import * as client from '@vizzly-testing/cli/client';
 
 export function vizzlyPlugin() {
   return {
     name: 'vitest-vizzly',
     config() {
-      // Auto-detect Vizzly server (TDD mode or cloud mode)
-      // Search for .vizzly/server.json from process.cwd() up to root
-      let serverUrl = process.env.VIZZLY_SERVER_URL || '';
-      let buildId = process.env.VIZZLY_BUILD_ID || '';
-      let failOnDiff = process.env.VIZZLY_FAIL_ON_DIFF || '';
-
-      // Search for .vizzly/server.json in current working directory and parent directories
-      let currentDir = process.cwd();
-      while (currentDir !== '/') {
-        let serverJsonPath = join(currentDir, '.vizzly', 'server.json');
-        if (existsSync(serverJsonPath)) {
-          try {
-            let serverConfig = JSON.parse(
-              readFileSync(serverJsonPath, 'utf-8')
-            );
-
-            if (!serverUrl && serverConfig.port) {
-              serverUrl = `http://localhost:${serverConfig.port}`;
-            }
-
-            if (!failOnDiff && serverConfig.failOnDiff === true) {
-              failOnDiff = 'true';
-            }
-
-            break;
-          } catch {
-            // Ignore malformed server.json
-          }
-        }
-        let parentDir = resolve(currentDir, '..');
-        if (parentDir === currentDir) break;
-        currentDir = parentDir;
+      if (typeof client.resolveCaptureServer !== 'function') {
+        throw new Error(
+          'This integration requires local screenshot authentication. Update @vizzly-testing/cli to 0.42.0 or later in your test project, then restart the test runner and any TDD server.'
+        );
       }
+      let server = client.resolveCaptureServer();
+      let serverUrl = server?.url ?? '';
+      let buildId = process.env.VIZZLY_BUILD_ID || '';
+      let failOnDiff =
+        process.env.VIZZLY_FAIL_ON_DIFF || (server?.failOnDiff ? 'true' : '');
 
       return {
         test: {
@@ -115,23 +91,18 @@ export function vizzlyPlugin() {
                 ) {
                   throw new Error('Vizzly capture requires PNG data');
                 }
-                let response = await fetch(`${serverUrl}/screenshot`, {
-                  method: 'POST',
-                  redirect: 'error',
-                  headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({
-                    ...options,
-                    image,
-                    type: 'base64',
-                    buildId: buildId || null,
-                  }),
+                if (!server) throw new Error('No Vizzly server found');
+                let { status, json } = await server.post('/screenshot', {
+                  ...options,
+                  image,
+                  type: 'base64',
+                  buildId: buildId || null,
                 });
-                if (!response.ok) {
+                if (status < 200 || status >= 300)
                   throw new Error(
-                    `HTTP ${response.status}: ${response.statusText}`
+                    `HTTP ${status}: ${json?.error || 'Screenshot failed'}`
                   );
-                }
-                return response.json();
+                return json;
               },
             },
           },
@@ -161,7 +132,7 @@ export function vizzlyPlugin() {
  * })
  */
 export function getVizzlyStatus() {
-  return getVizzlyInfo();
+  return client.getVizzlyInfo();
 }
 
 // Re-export client utilities for advanced usage

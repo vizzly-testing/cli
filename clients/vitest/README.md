@@ -6,6 +6,18 @@
 Keep using `toMatchScreenshot` in your Vitest tests. This plugin sends the
 screenshots to Vizzly for local comparisons or team review.
 
+## Upgrade to 0.3.0
+
+Stop any running TDD server with `pnpm exec vizzly tdd stop`. Update both
+packages in the project that runs your tests.
+
+```bash
+pnpm add -D @vizzly-testing/cli@0.42.0 @vizzly-testing/vitest@0.3.0
+```
+
+Restart your local server with `pnpm exec vizzly tdd start --open`.
+Restart Vitest so it picks up the new session.
+
 ## Get started
 
 You need Node.js 22.18+ on Node 22, or Node.js 24+.
@@ -15,9 +27,7 @@ pnpm install -D @vizzly-testing/vitest @vizzly-testing/cli vitest @vitest/browse
 pnpm exec playwright install chromium
 ```
 
-Update `@vizzly-testing/vitest` alongside `@vizzly-testing/cli` in existing
-Browser Mode projects. The plugin forwards captures through the Vitest Node
-process, and the CLI capture endpoint only accepts Node requests.
+The plugin forwards browser captures through the Vitest Node process.
 
 Add the plugin to `vitest.config.js`:
 

@@ -81,7 +81,7 @@ for (let scenario of [
           body = { ...body, properties: { theme: 'dark', threshold: 'user threshold', properties: { component: 'Cart' } }, threshold: 2, fullPage: true };
         }
         let response = await fetch(url + path, {
-          method: 'POST', headers: { 'content-type': 'application/json' },
+          method: 'POST', headers: { 'Content-Type': 'application/json', 'x-vizzly-capture': process.env.VIZZLY_CAPTURE_TOKEN },
           body: JSON.stringify(body),
         });
         assert.equal(response.status, 200);

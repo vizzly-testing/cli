@@ -73,29 +73,32 @@ export async function startRealReporter(fixtureData, options = {}) {
     child.stderr.on('data', chunk => {
       logs += chunk;
     });
-    let boundPort = await new Promise((resolve, reject) => {
-      let cleanup = () => {
-        child.off('message', ready);
-        child.off('error', failed);
-        child.off('exit', earlyExit);
-      };
-      let ready = message => {
-        if (!message.ready) return;
-        cleanup();
-        resolve(message.port);
-      };
-      let failed = error => {
-        cleanup();
-        reject(error);
-      };
-      let earlyExit = code =>
-        failed(new Error(`Reporter exited (${code}): ${logs}`));
-      child.on('message', ready);
-      child.once('error', failed);
-      child.once('exit', earlyExit);
-    });
+    let { port: boundPort, captureToken } = await new Promise(
+      (resolve, reject) => {
+        let cleanup = () => {
+          child.off('message', ready);
+          child.off('error', failed);
+          child.off('exit', earlyExit);
+        };
+        let ready = message => {
+          if (!message.ready) return;
+          cleanup();
+          resolve(message);
+        };
+        let failed = error => {
+          cleanup();
+          reject(error);
+        };
+        let earlyExit = code =>
+          failed(new Error(`Reporter exited (${code}): ${logs}`));
+        child.on('message', ready);
+        child.once('error', failed);
+        child.once('exit', earlyExit);
+      }
+    );
     return {
       data,
+      captureToken,
       workingDir,
       url: `http://127.0.0.1:${boundPort}`,
       readConfig: async () =>

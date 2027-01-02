@@ -1,6 +1,5 @@
-import { writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { runPreviewCapture } from './preview-runner.js';
+import { runPreviewCapture, saveManifest } from './preview-runner.js';
 import {
   buildCloudRunOptions,
   findLocalTddServer,
@@ -29,13 +28,6 @@ export function assertCompleteCapture(manifest) {
   throw new Error(
     `${failures.length} of ${manifest.previews.length + failures.length} ` +
       `SwiftUI previews failed. See ${join(manifest.outputPath, 'manifest.json')}`
-  );
-}
-
-async function saveManifest(manifest) {
-  await writeFile(
-    join(manifest.outputPath, 'manifest.json'),
-    `${JSON.stringify(manifest, null, 2)}\n`
   );
 }
 

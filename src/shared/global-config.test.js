@@ -4,6 +4,7 @@ import {
   mkdirSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { homedir } from 'node:os';
@@ -42,6 +43,17 @@ describe('utils/global-config', () => {
     } else {
       delete process.env.VIZZLY_HOME;
     }
+  });
+
+  it('ignores linked settings and leaves the original file unchanged', async () => {
+    mkdirSync(testDir);
+    let original = join(testDir, 'other.json');
+    writeFileSync(original, '{"userPath":"private"}');
+    symlinkSync(original, getGlobalConfigPath());
+    assert.deepEqual(await loadGlobalConfig(), {});
+    await assert.rejects(saveGlobalConfig({ userPath: 'new' }), /linked/);
+    await assert.rejects(clearGlobalConfig(), /linked/);
+    assert.equal(readFileSync(original, 'utf8'), '{"userPath":"private"}');
   });
 
   describe('getGlobalConfigDir', () => {

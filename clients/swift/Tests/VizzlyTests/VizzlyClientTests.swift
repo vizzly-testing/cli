@@ -15,6 +15,75 @@ final class VizzlyClientTests: XCTestCase {
         XCTAssertEqual(client.serverUrl, customUrl)
     }
 
+    func testCliLocalUrlRequiresCaptureToken() throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: home) }
+
+        let url = "http://localhost:54321"
+        withCaptureEnvironment([
+            "VIZZLY_HOME": home.path,
+            "VIZZLY_SERVER_URL": url,
+            "VIZZLY_CAPTURE_TOKEN": nil
+        ]) {
+            let client = VizzlyClient()
+            XCTAssertNil(client.serverUrl)
+            XCTAssertFalse(client.isReady)
+            XCTAssertNil(client.screenshot(name: "no-session", image: createTestImage()))
+        }
+
+        withCaptureEnvironment([
+            "VIZZLY_HOME": home.path,
+            "VIZZLY_SERVER_URL": url,
+            "VIZZLY_CAPTURE_TOKEN": String(repeating: "z", count: 64)
+        ]) {
+            XCTAssertNil(VizzlyClient().serverUrl)
+        }
+
+        withCaptureEnvironment([
+            "VIZZLY_HOME": home.path,
+            "VIZZLY_SERVER_URL": url,
+            "VIZZLY_CAPTURE_TOKEN": String(repeating: "a", count: 64)
+        ]) {
+            XCTAssertEqual(VizzlyClient().serverUrl, url)
+        }
+    }
+
+    func testProgrammaticCustomUrlRemainsAvailable() {
+        withCaptureEnvironment([
+            "VIZZLY_SERVER_URL": "http://localhost:54321",
+            "VIZZLY_CAPTURE_TOKEN": nil
+        ]) {
+            let local = VizzlyClient(serverUrl: "http://localhost:54322")
+            let remote = VizzlyClient(serverUrl: "https://example.test")
+            XCTAssertEqual(local.serverUrl, "http://localhost:54322")
+            XCTAssertEqual(remote.serverUrl, "https://example.test")
+        }
+    }
+
+    private func withCaptureEnvironment(_ values: [String: String?], _ body: () -> Void) {
+        let previous = Dictionary(uniqueKeysWithValues: values.keys.map { key in
+            (key, getenv(key).map { String(cString: $0) })
+        })
+        for (key, value) in values {
+            if let value {
+                setenv(key, value, 1)
+            } else {
+                unsetenv(key)
+            }
+        }
+        defer {
+            for (key, value) in previous {
+                if let value {
+                    setenv(key, value, 1)
+                } else {
+                    unsetenv(key)
+                }
+            }
+        }
+        body()
+    }
+
     func testClientInfo() {
         let client = VizzlyClient()
         let info = client.info

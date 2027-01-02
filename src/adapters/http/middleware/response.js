@@ -34,6 +34,12 @@ export function sendError(res, statusCode, message) {
   sendJson(res, statusCode, { error: message });
 }
 
+export function sendBodyTooLarge(res, error) {
+  if (error.code !== 'BODY_TOO_LARGE') return false;
+  sendError(res, 413, error.message);
+  return true;
+}
+
 /**
  * Send 404 Not Found
  * @param {http.ServerResponse} res

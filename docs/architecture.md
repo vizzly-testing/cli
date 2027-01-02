@@ -133,6 +133,42 @@ renderer. Capture submits comparison changes to that store. Baselines owns the
 shared image/metadata write operation; its callers decide when to commit a
 single approval or a completed bulk update.
 
+## Connect a screenshot client
+
+The CLI creates a random key when it starts a local listener. The test command
+receives that session through its environment. A separately launched SDK can
+use the port in `.vizzly/server.json` to find the private record in
+`$VIZZLY_HOME/capture/<port>.json` (under `~/.vizzly` by default). The project
+path must match. Shutdown removes the record. Restarting rotates the key.
+
+Node integrations use `resolveCaptureServer` from `@vizzly-testing/cli/client`.
+Keep the returned object in Node and pass only display settings to browser
+code. Ruby and Swift implement the same protocol. The SDK sends a fresh nonce
+to `HEAD /__vizzly/capture` and checks the listener's HMAC-SHA256 proof before
+posting to `/screenshot` or `/flush`. The dashboard uses its own origin checks.
+An explicit custom server URL is a destination selected by the developer.
+The SDK never sends local credentials to a remote host.
+
+This protects against stale ports and misleading project files. Processes
+with the same account can still read that account's files. A test command
+can also load its own environment files.
+
+## Write project files
+
+Use `createArtifactFiles(workingDir)` from `src/shared/artifact-files.js` for
+project state. Bind it to the project root before passing it to a service.
+Keep `.vizzly` and its subdirectories inside the checked path. Choosing a
+directory from the checkout as the root would skip checks on that directory.
+
+Use `readArtifactSync` for small local records. It verifies the opened file
+against the directory entry. For writes that need a new private directory,
+pass `createParents: true` to the checked writer. Setup owns its preflight
+and conflict handling and uses the same path checks.
+
+Use `readContainedFile` for file requests from HTTP clients and the report
+store for comparison state. Use `file-changes.js` for planned setup edits.
+The architecture check flags direct filesystem writer imports in product code.
+
 ## Respect the browser boundary
 
 `src/reporter/` remains a separate Vite browser/SSR build. Its source follows the

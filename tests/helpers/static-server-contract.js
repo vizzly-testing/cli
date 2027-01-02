@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, it } from 'node:test';
@@ -60,6 +60,22 @@ export function testStaticServer(
       let image = await fetch(`${serverInfo.url}/assets/space%20name.bin`);
       assert.equal(image.status, 200);
       assert.deepEqual(Buffer.from(await image.arrayBuffer()), binary);
+    });
+
+    it('binds to loopback and refuses linked directories and index pages', async () => {
+      assert.equal(serverInfo.server.address().address, '127.0.0.1');
+      let root = join(workspace, 'site');
+      await symlink(workspace, join(root, 'linked'), 'junction');
+      let response = await fetch(`${serverInfo.url}/linked/private.txt`);
+      assert.equal(response.status, 404);
+      if (process.platform !== 'win32') {
+        await symlink(
+          join(workspace, 'private.txt'),
+          join(root, 'assets', 'index.html')
+        );
+        let index = await fetch(`${serverInfo.url}/assets/`);
+        assert.equal(index.status, 404);
+      }
     });
 
     it('supports HEAD, conditional requests and byte ranges', async () => {

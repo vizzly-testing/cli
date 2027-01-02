@@ -1,9 +1,12 @@
 import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import {
+  createArtifactFiles,
+  filesystemRoot,
+} from '../../shared/artifact-files.js';
 
 /**
  * Manages a global registry of running TDD servers at ~/.vizzly/servers.json
@@ -14,16 +17,8 @@ export class ServerRegistry {
     this.vizzlyHome =
       vizzlyHome || process.env.VIZZLY_HOME || join(homedir(), '.vizzly');
     this.registryPath = join(this.vizzlyHome, 'servers.json');
+    this.files = createArtifactFiles(filesystemRoot(this.registryPath));
     this.logger = logger;
-  }
-
-  /**
-   * Ensure the registry directory exists
-   */
-  ensureDirectory() {
-    if (!existsSync(this.vizzlyHome)) {
-      mkdirSync(this.vizzlyHome, { recursive: true });
-    }
   }
 
   /**
@@ -31,8 +26,10 @@ export class ServerRegistry {
    */
   read() {
     try {
-      if (existsSync(this.registryPath)) {
-        let data = JSON.parse(readFileSync(this.registryPath, 'utf8'));
+      if (this.files.existsSync(this.registryPath)) {
+        let data = JSON.parse(
+          this.files.readFileSync(this.registryPath, 'utf8')
+        );
         return {
           version: data.version || 1,
           servers: data.servers || [],
@@ -51,8 +48,11 @@ export class ServerRegistry {
    * Write the registry to disk
    */
   write(registry) {
-    this.ensureDirectory();
-    writeFileSync(this.registryPath, JSON.stringify(registry, null, 2));
+    this.files.writeFileSync(
+      this.registryPath,
+      JSON.stringify(registry, null, 2),
+      { createParents: true, mode: 0o600 }
+    );
   }
 
   /**

@@ -35,6 +35,7 @@ export async function compareHeightChange(
       : [true, false]) {
       let image = await capture(inserted);
       let response = await request.post(`${reporter.url}/screenshot`, {
+        headers: { 'x-vizzly-capture': reporter.captureToken },
         data: {
           name: 'height-change',
           type: 'base64',

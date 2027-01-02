@@ -7,10 +7,8 @@
  * @module @vizzly-testing/ember/launcher/screenshot-server
  */
 
-import { existsSync, readFileSync } from 'node:fs';
-import { createServer, request as httpRequest } from 'node:http';
-import { request as httpsRequest } from 'node:https';
-import { dirname, join, parse } from 'node:path';
+import { createServer } from 'node:http';
+import * as client from '@vizzly-testing/cli/client';
 
 /**
  * Reference to the Playwright page for screenshot capture
@@ -39,61 +37,11 @@ export function getPage() {
  */
 let cachedServerInfo = null;
 
-/**
- * Auto-discover the Vizzly TDD server
- *
- * Checks in order:
- * 1. VIZZLY_SERVER_URL env var (for Docker/remote setups)
- * 2. .vizzly/server.json file (for local TDD server)
- *
- * @returns {{url: string, failOnDiff: boolean}|null} Server info or null if not found
- */
-function autoDiscoverTddServer() {
-  // Check env var first (useful for Docker where host is different)
-  if (process.env.VIZZLY_SERVER_URL) {
-    cachedServerInfo = {
-      url: process.env.VIZZLY_SERVER_URL,
-      failOnDiff: process.env.VIZZLY_FAIL_ON_DIFF === 'true',
-    };
-    return cachedServerInfo;
-  }
-
-  // Fall back to auto-discovery via server.json
-  let currentDir = process.cwd();
-  let root = parse(currentDir).root;
-
-  while (currentDir !== root) {
-    let serverJsonPath = join(currentDir, '.vizzly', 'server.json');
-
-    if (existsSync(serverJsonPath)) {
-      try {
-        let serverInfo = JSON.parse(readFileSync(serverJsonPath, 'utf8'));
-        if (serverInfo.port) {
-          cachedServerInfo = {
-            url: `http://localhost:${serverInfo.port}`,
-            failOnDiff: serverInfo.failOnDiff || false,
-          };
-          return cachedServerInfo;
-        }
-      } catch {
-        // Invalid JSON, continue searching
-      }
-    }
-
-    currentDir = dirname(currentDir);
-  }
-
-  return null;
-}
-
-/**
- * Get the cached server info (for reading failOnDiff setting)
- * @returns {{url: string, failOnDiff: boolean}|null}
- */
 export function getServerInfo() {
-  // If not cached yet, discover it now
   if (!cachedServerInfo) {
-    autoDiscoverTddServer();
+    let server = client.resolveCaptureServer();
+    if (server)
+      cachedServerInfo = { url: server.url, failOnDiff: server.failOnDiff };
   }
   return cachedServerInfo;
 }
@@ -137,7 +85,7 @@ async function forwardToVizzly(
     selector = null,
   } = {}
 ) {
-  let serverInfo = autoDiscoverTddServer();
+  let serverInfo = client.resolveCaptureServer();
 
   if (!serverInfo) {
     throw new Error(
@@ -145,7 +93,7 @@ async function forwardToVizzly(
     );
   }
 
-  let tddServerUrl = serverInfo.url;
+  cachedServerInfo = { url: serverInfo.url, failOnDiff: serverInfo.failOnDiff };
 
   let payload = {
     ...(buildId ? { buildId } : {}),
@@ -163,79 +111,14 @@ async function forwardToVizzly(
     ...(selector !== null ? { selector } : {}),
   };
 
-  // Use node:http directly with Connection: close to prevent keep-alive hangs
-  let result = await httpPost(
-    `${tddServerUrl}/screenshot`,
+  let { status, json } = await serverInfo.post(
+    '/screenshot',
     payload,
-    requestTimeout
+    requestTimeout ?? undefined
   );
-  return result;
-}
-
-/**
- * Make HTTP POST request without keep-alive (prevents process hang on shutdown)
- * @param {string} url - Target URL
- * @param {Object} data - JSON payload
- * @param {number|null} [timeoutMs] - Request timeout in milliseconds
- * @returns {Promise<Object>} Parsed JSON response
- */
-function httpPost(url, data, timeoutMs = null) {
-  return new Promise((resolve, reject) => {
-    let parsedUrl = new URL(url);
-    let isHttps = parsedUrl.protocol === 'https:';
-    let requestFn = isHttps ? httpsRequest : httpRequest;
-
-    let body = JSON.stringify(data);
-
-    let options = {
-      hostname: parsedUrl.hostname,
-      port: parsedUrl.port || (isHttps ? 443 : 80),
-      path: parsedUrl.pathname + parsedUrl.search,
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Content-Length': Buffer.byteLength(body),
-        Connection: 'close', // Disable keep-alive
-      },
-      agent: false, // Don't use connection pooling
-    };
-
-    let req = requestFn(options, res => {
-      let chunks = [];
-
-      res.on('data', chunk => chunks.push(chunk));
-      res.on('end', () => {
-        let responseBody = Buffer.concat(chunks).toString();
-
-        if (res.statusCode >= 400) {
-          reject(
-            new Error(
-              `Vizzly server error: ${res.statusCode} - ${responseBody}`
-            )
-          );
-          return;
-        }
-
-        try {
-          resolve(JSON.parse(responseBody));
-        } catch {
-          resolve({ raw: responseBody });
-        }
-      });
-    });
-
-    req.on('error', reject);
-
-    if (timeoutMs) {
-      req.setTimeout(timeoutMs, () => {
-        req.destroy();
-        reject(new Error('Request timeout'));
-      });
-    }
-
-    req.write(body);
-    req.end();
-  });
+  if (status >= 400)
+    throw new Error(`Vizzly server error: ${status} - ${JSON.stringify(json)}`);
+  return json;
 }
 
 /**
@@ -364,6 +247,11 @@ async function handleScreenshot(req, res) {
  * @returns {Promise<Object>} Server info with port
  */
 export async function startScreenshotServer({ testOrigin } = {}) {
+  if (typeof client.resolveCaptureServer !== 'function') {
+    throw new Error(
+      'This integration requires local screenshot authentication. Update @vizzly-testing/cli to 0.42.0 or later in your test project, then restart the test runner and any TDD server.'
+    );
+  }
   return new Promise((resolve, reject) => {
     let server = createServer(async (req, res) => {
       res.setHeader('Connection', 'close'); // Prevent keep-alive hangs

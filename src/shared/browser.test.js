@@ -17,12 +17,31 @@ describe('utils/browser', () => {
       );
     });
 
-    it('should accept file:// URLs', () => {
-      assert.strictEqual(isValidBrowserUrl('file:///path/to/file.html'), true);
-      assert.strictEqual(
-        isValidBrowserUrl('file:///C:/Users/report.html'),
-        true
-      );
+    it('opens local HTML only in the report workflow', () => {
+      for (let file of [
+        'file:///tmp/my%20report/index.html',
+        'file:///C:/Users/report.html',
+      ]) {
+        assert.equal(isValidBrowserUrl(file), false);
+        assert.equal(isValidBrowserUrl(file, { localReport: true }), true);
+      }
+      for (let file of [
+        'file://other.test/share/report.html',
+        'file:///tmp/file.txt',
+        'https://example.test/report.html',
+      ]) {
+        assert.equal(isValidBrowserUrl(file, { localReport: true }), false);
+      }
+    });
+
+    it('rejects malformed or credential-bearing web links', () => {
+      for (let url of [
+        'https://',
+        'https://user@example.test',
+        'https://example.test/line\nbreak',
+      ]) {
+        assert.equal(isValidBrowserUrl(url), false);
+      }
     });
 
     it('should reject javascript: URLs', () => {

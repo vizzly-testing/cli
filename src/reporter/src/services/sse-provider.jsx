@@ -28,6 +28,7 @@ export function SSEProvider({ enabled = true, children }) {
 
   let [state, setState] = useState(SSE_STATE.DISCONNECTED);
   let [error, setError] = useState(null);
+  let [captureWarning, setCaptureWarning] = useState(null);
 
   useEffect(() => {
     if (!enabled) {
@@ -54,8 +55,14 @@ export function SSEProvider({ enabled = true, children }) {
       eventSource.onopen = () => {
         setState(SSE_STATE.CONNECTED);
         setError(null);
+        setCaptureWarning(null);
         reconnectAttemptRef.current = 0;
       };
+
+      eventSource.addEventListener('captureWarning', event => {
+        let message = JSON.parse(event.data);
+        if (typeof message === 'string') setCaptureWarning(message);
+      });
 
       // Full report data — sent on initial connection
       eventSource.addEventListener('reportData', event => {
@@ -161,7 +168,7 @@ export function SSEProvider({ enabled = true, children }) {
   }, [enabled, queryClient]);
 
   return (
-    <SSEContext.Provider value={{ state, error }}>
+    <SSEContext.Provider value={{ state, error, captureWarning }}>
       {children}
     </SSEContext.Provider>
   );

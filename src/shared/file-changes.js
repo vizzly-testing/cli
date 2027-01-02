@@ -2,10 +2,10 @@ import { randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
 import { access, lstat, mkdir, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { readOptionalFile } from './files.js';
+import { filesystemRoot, readArtifactSync } from './artifact-files.js';
 
 export async function fileChange(filename, after) {
-  let before = await readOptionalFile(filename);
+  let before = readChangeTarget(filename);
   return before === after ? null : { path: filename, before, after };
 }
 
@@ -24,42 +24,28 @@ async function writableParent(filename) {
   }
 }
 
-async function checkChange(change) {
-  // Reject redirects in parent folders too, including explicit config paths.
-  // Top-level OS aliases such as /tmp on macOS are safe to follow.
-  for (
-    let parent = path.dirname(change.path);
-    path.dirname(parent) !== parent;
-    parent = path.dirname(parent)
-  ) {
-    try {
-      if (
-        path.dirname(parent) !== path.parse(parent).root &&
-        (await lstat(parent)).isSymbolicLink()
-      ) {
-        throw new Error(`Setup will not write through a symlink: ${parent}`);
-      }
-    } catch (error) {
-      if (error.code !== 'ENOENT') throw error;
-    }
-  }
-  let info;
+function readChangeTarget(filename) {
+  let root = filesystemRoot(filename);
   try {
-    info = await lstat(change.path);
+    return readArtifactSync(root, filename, 'utf8');
   } catch (error) {
-    if (error.code !== 'ENOENT') throw error;
+    if (error.code === 'ENOENT') return null;
+    if (error.code === 'ARTIFACT_SYMLINK') {
+      let reason = error.leaf ? 'replace' : 'write through';
+      throw new Error(`Setup will not ${reason} a symlink: ${filename}`, {
+        cause: error,
+      });
+    }
+    throw error;
   }
-  if (info?.isSymbolicLink()) {
-    throw new Error(`Setup will not replace a symlink: ${change.path}`);
-  }
-  let current = await readOptionalFile(change.path);
+}
+
+async function checkChange(change) {
+  let current = readChangeTarget(change.path);
   if (current !== change.before) {
     throw new Error(`${change.path} changed during setup; run init again.`);
   }
   if (current !== null) {
-    if (!info.isFile()) {
-      throw new Error(`Setup needs a regular file: ${change.path}`);
-    }
     await access(change.path, constants.W_OK);
   }
   await writableParent(change.path);

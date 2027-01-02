@@ -309,6 +309,7 @@ export async function vizzlyScreenshot(name, options = {}) {
     // Send screenshot request to server
     let response = await fetch(`${screenshotUrl}/screenshot`, {
       method: 'POST',
+      redirect: 'error',
       headers: { 'Content-Type': 'application/json' },
       ...(signal ? { signal } : {}),
       body: JSON.stringify(payload),

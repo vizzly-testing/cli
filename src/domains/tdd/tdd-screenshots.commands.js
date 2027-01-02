@@ -1,10 +1,12 @@
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
+import { assertArtifactFile } from '../../shared/artifact-files.js';
 import * as output from '../../shared/output.js';
 import { safePath } from '../../shared/paths.js';
 import { loadConfig as defaultLoadConfig } from '../config/config-loader.js';
 import { reportImageUrl } from '../reports/report.serializers.js';
 import { storedReportImagePath } from '../reports/report-images.js';
+import { createReportStore } from '../reports/report-store.js';
 import { generateScreenshotSignature } from '../screenshots/screenshot-identity.js';
 import { TddService as defaultTddService } from './tdd.service.js';
 
@@ -24,7 +26,8 @@ let TDD_SCREENSHOT_IMAGES = new Set(['current', 'baseline', 'diff', 'all']);
 function readLocalReport(workingDir) {
   let projectDir = resolve(workingDir);
   let vizzlyDir = join(projectDir, '.vizzly');
-  let reportPath = join(vizzlyDir, 'report-data.json');
+  let store = createReportStore(projectDir);
+  let reportPath = store.paths.report;
 
   if (!existsSync(reportPath)) {
     return {
@@ -35,7 +38,7 @@ function readLocalReport(workingDir) {
   }
 
   try {
-    let report = JSON.parse(readFileSync(reportPath, 'utf8'));
+    let report = store.readReport();
     if (!report || !Array.isArray(report.comparisons)) {
       return { error: `Local TDD report has no comparisons: ${reportPath}` };
     }
@@ -52,7 +55,7 @@ function readLocalReport(workingDir) {
       };
     }
 
-    return { report, projectDir, vizzlyDir };
+    return { report, projectDir, vizzlyDir, store };
   } catch (error) {
     return {
       error: `Could not read local TDD report ${reportPath}: ${error.message}`,
@@ -78,20 +81,6 @@ function resolveImagePath(imageUrl, vizzlyDir) {
     return safePath(vizzlyDir, relativePath);
   } catch {
     return null;
-  }
-}
-
-function readComparisonDetails(vizzlyDir) {
-  let detailsPath = join(vizzlyDir, 'comparison-details.json');
-  if (!existsSync(detailsPath)) return {};
-
-  try {
-    let details = JSON.parse(readFileSync(detailsPath, 'utf8'));
-    return details && typeof details === 'object' && !Array.isArray(details)
-      ? details
-      : {};
-  } catch {
-    return {};
   }
 }
 
@@ -354,7 +343,7 @@ export function showTddScreenshot(
   let detail = {
     comparison: comparisonFacts,
     images: imageReferences(comparison, local.vizzlyDir, kinds),
-    details: readComparisonDetails(local.vizzlyDir)[comparison.id] || {},
+    details: local.store.readDetails()[comparison.id] || {},
   };
 
   if (output.isJson()) {
@@ -386,30 +375,6 @@ export function showTddScreenshot(
   }
 
   return detail;
-}
-
-function removeComparisonDetails(comparison, vizzlyDir, writeFile) {
-  let detailsPath = join(vizzlyDir, 'comparison-details.json');
-  if (!existsSync(detailsPath)) return;
-
-  let details;
-  try {
-    details = JSON.parse(readFileSync(detailsPath, 'utf8'));
-  } catch {
-    return;
-  }
-
-  if (
-    !details ||
-    typeof details !== 'object' ||
-    Array.isArray(details) ||
-    !Object.hasOwn(details, comparison.id)
-  ) {
-    return;
-  }
-
-  delete details[comparison.id];
-  writeFile(detailsPath, JSON.stringify(details));
 }
 
 function updateReportAfterAccept(report, comparison, baselinePath) {
@@ -456,7 +421,6 @@ export async function acceptTddScreenshot(
   let {
     loadConfig = defaultLoadConfig,
     TddService = defaultTddService,
-    writeFile = writeFileSync,
     output: commandOutput = output,
   } = deps;
 
@@ -468,6 +432,9 @@ export async function acceptTddScreenshot(
 
   let { local, comparison } = selected;
   try {
+    // Validate both outputs before accepting changes to the baseline.
+    assertArtifactFile(local.projectDir, local.store.paths.report);
+    assertArtifactFile(local.projectDir, local.store.paths.details);
     let config = await loadConfig();
     let service = new TddService(config, local.projectDir);
     await service.loadBaseline();
@@ -481,13 +448,10 @@ export async function acceptTddScreenshot(
       item => item.signature === signature
     );
 
-    writeFile(
-      join(local.vizzlyDir, 'report-data.json'),
-      JSON.stringify(
-        updateReportAfterAccept(local.report, comparison, baseline?.path)
-      )
+    local.store.writeReport(
+      updateReportAfterAccept(local.report, comparison, baseline?.path)
     );
-    removeComparisonDetails(comparison, local.vizzlyDir, writeFile);
+    local.store.removeDetails(comparison.id);
 
     let data = {
       id: comparison.id,

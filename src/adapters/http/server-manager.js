@@ -1,13 +1,9 @@
 /** Screenshot server composition and lifecycle interface. */
 
-import { existsSync, mkdirSync, unlinkSync } from 'node:fs';
 import { createApiClient } from '../../domains/auth/cloud-client.js';
 import { createApiHandler } from '../../domains/screenshots/cloud-handler.js';
 import { createTddHandler } from '../../domains/tdd/screenshot-handler.js';
-import {
-  assertArtifactPath,
-  writeArtifactSync,
-} from '../../shared/artifact-files.js';
+import { createArtifactFiles } from '../../shared/artifact-files.js';
 import { createHttpServer } from './http-server.js';
 import { getTddResults, startServer, stopServer } from './server-lifecycle.js';
 import { buildServerInterface } from './server-options.js';
@@ -32,14 +28,7 @@ export function createServerManager(config, services = {}, options = {}) {
     createTddHandler,
     createApiHandler,
     createApiClient,
-    fs: {
-      mkdirSync: (path, options) =>
-        mkdirSync(assertArtifactPath(projectRoot, path), options),
-      writeFileSync: (path, contents) =>
-        writeArtifactSync(projectRoot, path, contents),
-      existsSync,
-      unlinkSync: path => unlinkSync(assertArtifactPath(projectRoot, path)),
-    },
+    fs: createArtifactFiles(projectRoot),
   };
 
   return {
@@ -58,7 +47,15 @@ export function createServerManager(config, services = {}, options = {}) {
       handler = result.handler;
     },
 
+    getCaptureWarning() {
+      return httpServer?.getCaptureWarning();
+    },
+
+    getCaptureToken() {
+      return httpServer?.getCaptureToken();
+    },
     async stop() {
+      if (!httpServer) return;
       try {
         await stopServer({ httpServer, handler, projectRoot, deps });
       } finally {

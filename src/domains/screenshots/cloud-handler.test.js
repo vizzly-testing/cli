@@ -3,7 +3,9 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -113,7 +115,12 @@ describe('server/handlers/api-handler', () => {
 
       // Create test image file
       let imagePath = join(testDir, 'test.png');
-      let imageData = Buffer.from([0x89, 0x50, 0x4e, 0x47]);
+      let imageData = readFileSync(
+        new URL(
+          '../../../tests/reporter/fixtures/images/screenshots/pricing-page.png',
+          import.meta.url
+        )
+      );
       writeFileSync(imagePath, imageData);
 
       let result = await handler.handleScreenshot(
@@ -130,6 +137,37 @@ describe('server/handlers/api-handler', () => {
 
       assert.strictEqual(uploadedData.name, 'file-screenshot');
       assert.ok(Buffer.isBuffer(uploadedData.buffer));
+    });
+
+    it('rejects linked images before queueing a cloud upload', async () => {
+      let file = join(testDir, 'linked.png');
+      symlinkSync(
+        new URL(
+          '../../../tests/reporter/fixtures/images/screenshots/pricing-page.png',
+          import.meta.url
+        ),
+        file
+      );
+      let requests = [];
+      let handler = createApiHandler(
+        {
+          request: async path => {
+            requests.push(path);
+            return {};
+          },
+        },
+        { workingDir: testDir }
+      );
+      let result = await handler.handleScreenshot(
+        'build-123',
+        'linked',
+        `file://${file}`
+      );
+      assert.equal(result.statusCode, 400);
+      let stats = await handler.flush();
+      assert.equal(stats.failed, 1);
+      assert.equal(stats.uploaded, 0);
+      assert.deepEqual(requests, []);
     });
 
     it('returns 400 for non-existent file path', async () => {
@@ -202,15 +240,19 @@ describe('server/handlers/api-handler', () => {
       };
 
       let mockClient = { request: async () => ({}) };
+      let imageTestDir = mkdtempSync(join(tmpdir(), 'api-handler-test-'));
       let handler = createApiHandler(mockClient, {
+        workingDir: imageTestDir,
         uploadScreenshot: mockUploadScreenshot,
       });
 
-      // Create test image file
-      let imageTestDir = mkdtempSync(join(tmpdir(), 'api-handler-test-'));
-
       let imagePath = join(imageTestDir, 'test.png');
-      let imageData = Buffer.from([0x89, 0x50, 0x4e, 0x47]);
+      let imageData = readFileSync(
+        new URL(
+          '../../../tests/reporter/fixtures/images/screenshots/pricing-page.png',
+          import.meta.url
+        )
+      );
       writeFileSync(imagePath, imageData);
 
       // Pass explicit type='file-path'

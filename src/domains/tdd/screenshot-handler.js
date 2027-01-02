@@ -1,15 +1,7 @@
 import { Buffer as defaultBuffer } from 'node:buffer';
-import {
-  existsSync as defaultExistsSync,
-  readFileSync as defaultReadFileSync,
-  unlinkSync as defaultUnlinkSync,
-} from 'node:fs';
-import { join as defaultJoin, resolve as defaultResolve } from 'node:path';
+import { join as defaultJoin } from 'node:path';
 import { getDimensionsSync as defaultGetDimensionsSync } from '@vizzly-testing/honeydiff';
-import {
-  assertArtifactPath,
-  writeArtifactSync,
-} from '../../shared/artifact-files.js';
+import { createArtifactFiles } from '../../shared/artifact-files.js';
 import * as defaultOutput from '../../shared/output.js';
 import { safePath as defaultSafePath } from '../../shared/paths.js';
 import { convertPathToUrl } from '../reports/report.serializers.js';
@@ -20,6 +12,7 @@ import {
   upsertReportComparison,
 } from '../reports/report-state.js';
 import { createReportStore } from '../reports/report-store.js';
+import { readCaptureFile } from '../screenshots/image-files.js';
 import { detectImageInputType as defaultDetectImageInputType } from '../screenshots/image-input.js';
 import { extractProperties } from '../screenshots/screenshot.normalizers.js';
 import {
@@ -39,13 +32,11 @@ export const createTddHandler = (
   // Inject dependencies with defaults
   let {
     TddService = DefaultTddService,
-    existsSync = defaultExistsSync,
-    readFileSync = defaultReadFileSync,
-    unlinkSync = defaultUnlinkSync,
-    writeFileSync = (path, contents) =>
-      writeArtifactSync(workingDir, path, contents),
+    existsSync,
+    readFileSync,
+    unlinkSync,
+    writeFileSync,
     join = defaultJoin,
-    resolve = defaultResolve,
     Buffer = defaultBuffer,
     getDimensionsSync = defaultGetDimensionsSync,
     detectImageInputType = defaultDetectImageInputType,
@@ -53,14 +44,14 @@ export const createTddHandler = (
     sanitizeScreenshotName = defaultSanitizeScreenshotName,
     validateScreenshotProperties = defaultValidateScreenshotProperties,
     output = defaultOutput,
-  } = deps;
+  } = { ...createArtifactFiles(workingDir), ...deps };
 
   let tddService = new TddService(config, workingDir, setBaseline);
   let reportStore = createReportStore(workingDir, {
     existsSync,
-    ...(deps.readFileSync && { readFileSync }),
-    ...(deps.writeFileSync && { writeFileSync }),
-    ...(deps.unlinkSync && { unlinkSync }),
+    readFileSync,
+    writeFileSync,
+    unlinkSync,
     join,
     output,
   });
@@ -181,30 +172,12 @@ export const createTddHandler = (
       type && validTypes.includes(type) ? type : detectImageInputType(image);
 
     if (inputType === 'file-path') {
-      // It's a file path - resolve and read the file
-      const filePath = resolve(image.replace('file://', ''));
-
-      if (!existsSync(filePath)) {
-        return {
-          statusCode: 400,
-          body: {
-            error: `Screenshot file not found: ${filePath}`,
-            originalPath: image,
-            tddMode: true,
-          },
-        };
-      }
-
       try {
-        imageBuffer = readFileSync(filePath);
+        imageBuffer = await readCaptureFile(workingDir, image);
       } catch (error) {
         return {
-          statusCode: 500,
-          body: {
-            error: `Failed to read screenshot file: ${error.message}`,
-            filePath,
-            tddMode: true,
-          },
+          statusCode: 400,
+          body: { error: error.message, tddMode: true },
         };
       }
     } else if (inputType === 'base64') {
@@ -573,7 +546,6 @@ export const createTddHandler = (
     try {
       // Use safePath to validate the path stays within workingDir
       const filePath = safePath(workingDir, '.vizzly', ...segments);
-      if (!deps.unlinkSync) assertArtifactPath(workingDir, filePath);
 
       if (existsSync(filePath)) {
         unlinkSync(filePath);
@@ -611,7 +583,6 @@ export const createTddHandler = (
         'metadata.json'
       );
       if (existsSync(metadataPath) && comparison.signature) {
-        if (!deps.readFileSync) assertArtifactPath(workingDir, metadataPath);
         const metadata = JSON.parse(readFileSync(metadataPath, 'utf8'));
         if (metadata.screenshots) {
           const originalLength = metadata.screenshots.length;

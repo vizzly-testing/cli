@@ -8,7 +8,7 @@
  * @param {http.IncomingMessage} req
  * @returns {Promise<Object|null>} Parsed JSON body or null for non-POST
  */
-export function parseJsonBody(req, maxBytes = Infinity) {
+export function parseJsonBody(req, maxBytes = 1024 * 1024) {
   return new Promise((resolve, reject) => {
     if (
       req.method !== 'POST' &&

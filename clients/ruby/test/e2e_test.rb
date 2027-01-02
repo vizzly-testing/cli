@@ -93,6 +93,8 @@ module E2ETestHelpers
     wait = Selenium::WebDriver::Wait.new(timeout: 10)
     wait.until { @driver.execute_script('return document.readyState') == 'complete' }
     wait.until { @driver.find_element(tag_name: 'body') }
+    # The test site swaps in Inter after the page can already be visible.
+    @driver.execute_script('return document.fonts.ready.then(() => true)')
   end
 
   def navigate_to(page)

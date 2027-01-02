@@ -1,5 +1,14 @@
 # Vizzly Ruby Client Changelog
 
+## [0.4.0] - 2027-01-02
+
+## What's Changed
+
+Release v0.4.0
+
+See the full diff for detailed changes.
+
+
 ## [0.3.0] - 2026-06-01
 
 ## What's Changed

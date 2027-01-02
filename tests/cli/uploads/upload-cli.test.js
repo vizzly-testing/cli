@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -37,6 +38,47 @@ describe('commands/upload CLI', () => {
 
     assert.strictEqual(result.code, 1);
     assert.match(result.stderr, /API token required/);
+  });
+
+  it('refuses to write a session through a linked project directory', async t => {
+    let root = mkdtempSync(join(tmpdir(), 'vizzly-upload-session-'));
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+    let cwd = join(root, 'project');
+    let screenshots = join(cwd, 'screenshots');
+    mkdirSync(screenshots, { recursive: true });
+    writeFileSync(join(screenshots, 'page.png'), 'fixture bytes');
+    let target = join(root, 'session.json');
+    writeFileSync(target, 'unchanged');
+    symlinkSync(root, join(cwd, '.vizzly'), 'junction');
+    await withUploadApiServer(async ({ apiUrl }) => {
+      let result = await runCLI(['--no-color', 'upload', screenshots], {
+        cwd,
+        env: { VIZZLY_API_URL: apiUrl, VIZZLY_TOKEN: 'vzt_fixture' },
+      });
+      assert.equal(result.code, 1);
+      assert.match(result.stderr, /linked/);
+      assert.equal(readFileSync(target, 'utf8'), 'unchanged');
+    });
+  });
+
+  it('loads a project token without letting dotenv choose the runner output file', async t => {
+    let cwd = mkdtempSync(join(tmpdir(), 'vizzly-upload-env-'));
+    t.after(() => rmSync(cwd, { recursive: true, force: true }));
+    let screenshots = join(cwd, 'screenshots');
+    mkdirSync(screenshots);
+    writeFileSync(join(screenshots, 'page.png'), 'fixture bytes');
+    let output = join(cwd, 'output');
+    writeFileSync(output, 'unchanged');
+    let env = join(cwd, '.env');
+    writeFileSync(env, `VIZZLY_TOKEN=vzt_fixture\nGITHUB_OUTPUT=${output}\n`);
+    await withUploadApiServer(async ({ apiUrl }) => {
+      let result = await runCLI(['upload', screenshots], {
+        cwd,
+        env: { DOTENV_CONFIG_PATH: env, VIZZLY_API_URL: apiUrl },
+      });
+      assert.equal(result.code, 0, result.stderr);
+      assert.equal(readFileSync(output, 'utf8'), 'unchanged');
+    });
   });
 
   it('uploads nested screenshots only from the selected directory and finalizes the build', async t => {

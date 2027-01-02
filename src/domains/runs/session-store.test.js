@@ -1,9 +1,13 @@
 import assert from 'node:assert';
 import {
   existsSync,
+  linkSync,
   mkdirSync,
+  mkdtempSync,
   readFileSync,
   rmSync,
+  statSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -21,8 +25,7 @@ describe('session', () => {
   let testDir;
 
   beforeEach(() => {
-    testDir = join(tmpdir(), `vizzly-session-test-${Date.now()}`);
-    mkdirSync(testDir, { recursive: true });
+    testDir = mkdtempSync(join(tmpdir(), 'vizzly-session-test-'));
   });
 
   afterEach(() => {
@@ -36,11 +39,47 @@ describe('session', () => {
     });
   });
 
+  for (let link of ['directory', 'file', 'dangling']) {
+    it(`ignores linked sessions and refuses to save through a ${link} link`, t => {
+      if (link !== 'directory' && process.platform === 'win32') return t.skip();
+      let cwd = join(testDir, 'project');
+      let outside = join(testDir, 'session.json');
+      let original = JSON.stringify({ buildId: 'outside' });
+      mkdirSync(cwd);
+      if (link !== 'dangling') writeFileSync(outside, original);
+      if (link === 'directory') {
+        symlinkSync(testDir, join(cwd, '.vizzly'), 'junction');
+      } else {
+        mkdirSync(join(cwd, '.vizzly'));
+        symlinkSync(outside, getSessionPath(cwd));
+      }
+      let options = { cwd, env: {} };
+      assert.equal(readSession(options), null);
+      clearSession(options);
+      assert.throws(() => writeSession({ buildId: 'new' }, options), /linked/);
+      if (link === 'dangling') assert.ok(!existsSync(outside));
+      else assert.equal(readFileSync(outside, 'utf8'), original);
+    });
+  }
+
+  it('replaces a shared inode with a private session file', () => {
+    let outside = join(testDir, 'original');
+    writeFileSync(outside, 'unchanged', { mode: 0o644 });
+    mkdirSync(join(testDir, '.vizzly'));
+    linkSync(outside, getSessionPath(testDir));
+    let options = { cwd: testDir, env: {} };
+    writeSession({ buildId: 'new' }, options);
+    assert.equal(readSession(options).buildId, 'new');
+    assert.equal(readFileSync(outside, 'utf8'), 'unchanged');
+    if (process.platform !== 'win32')
+      assert.equal(statSync(getSessionPath(testDir)).mode & 0o777, 0o600);
+  });
+
   describe('writeSession', () => {
     it('creates session file with build context', () => {
       writeSession(
         { buildId: 'build-123', branch: 'main', commit: 'abc123' },
-        { cwd: testDir }
+        { cwd: testDir, env: {} }
       );
 
       let sessionPath = getSessionPath(testDir);
@@ -51,12 +90,44 @@ describe('session', () => {
       let newDir = join(testDir, 'subdir');
       mkdirSync(newDir);
 
-      writeSession({ buildId: 'build-123' }, { cwd: newDir });
+      writeSession({ buildId: 'build-123' }, { cwd: newDir, env: {} });
 
       assert.ok(
         existsSync(join(newDir, '.vizzly')),
         '.vizzly directory should exist'
       );
+    });
+
+    it('rejects multiline build IDs before writing any state', () => {
+      let output = join(testDir, 'output');
+      writeFileSync(output, '');
+      assert.throws(
+        () =>
+          writeSession(
+            { buildId: 'one\ntwo' },
+            {
+              cwd: testDir,
+              env: { GITHUB_OUTPUT: output },
+            }
+          ),
+        /single line/
+      );
+      assert.equal(readFileSync(output, 'utf8'), '');
+      assert.ok(!existsSync(getSessionPath(testDir)));
+    });
+
+    it('does not append build IDs through linked runner directories', () => {
+      let output = join(testDir, 'output');
+      writeFileSync(output, 'unchanged');
+      symlinkSync(testDir, join(testDir, 'link'), 'junction');
+      for (let key of ['GITHUB_ENV', 'GITHUB_OUTPUT']) {
+        let env = { [key]: join(testDir, 'link', 'output') };
+        assert.throws(
+          () => writeSession({ buildId: 'new' }, { cwd: testDir, env }),
+          /linked/
+        );
+      }
+      assert.equal(readFileSync(output, 'utf8'), 'unchanged');
     });
 
     it('writes to GITHUB_ENV when available', () => {
@@ -94,13 +165,13 @@ describe('session', () => {
 
   describe('readSession', () => {
     it('returns null when no session file exists', () => {
-      let session = readSession({ cwd: testDir });
+      let session = readSession({ cwd: testDir, env: {} });
       assert.strictEqual(session, null);
     });
 
     it('reads build ID from environment variable first', () => {
       // Create a session file with different build ID
-      writeSession({ buildId: 'file-build' }, { cwd: testDir });
+      writeSession({ buildId: 'file-build' }, { cwd: testDir, env: {} });
 
       // Environment variable should take precedence
       let session = readSession({
@@ -115,7 +186,7 @@ describe('session', () => {
     it('reads from session file when env var not set', () => {
       writeSession(
         { buildId: 'file-build', branch: 'feature' },
-        { cwd: testDir }
+        { cwd: testDir, env: {} }
       );
 
       let session = readSession({ cwd: testDir, env: {} });
@@ -148,7 +219,10 @@ describe('session', () => {
     });
 
     it('detects branch mismatch', () => {
-      writeSession({ buildId: 'build-123', branch: 'main' }, { cwd: testDir });
+      writeSession(
+        { buildId: 'build-123', branch: 'main' },
+        { cwd: testDir, env: {} }
+      );
 
       let session = readSession({
         cwd: testDir,
@@ -160,7 +234,10 @@ describe('session', () => {
     });
 
     it('no branch mismatch when branches match', () => {
-      writeSession({ buildId: 'build-123', branch: 'main' }, { cwd: testDir });
+      writeSession(
+        { buildId: 'build-123', branch: 'main' },
+        { cwd: testDir, env: {} }
+      );
 
       let session = readSession({
         cwd: testDir,
@@ -174,8 +251,8 @@ describe('session', () => {
 
   describe('clearSession', () => {
     it('clears existing session file', () => {
-      writeSession({ buildId: 'build-123' }, { cwd: testDir });
-      clearSession({ cwd: testDir });
+      writeSession({ buildId: 'build-123' }, { cwd: testDir, env: {} });
+      clearSession({ cwd: testDir, env: {} });
 
       let session = readSession({ cwd: testDir, env: {} });
       assert.strictEqual(session, null);
@@ -183,7 +260,7 @@ describe('session', () => {
 
     it('does not error when no session exists', () => {
       // Should not throw
-      clearSession({ cwd: testDir });
+      clearSession({ cwd: testDir, env: {} });
     });
   });
 

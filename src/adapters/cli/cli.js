@@ -1,7 +1,6 @@
 #!/usr/bin/env node
 import { existsSync, statSync } from 'node:fs';
 import { Option, program } from 'commander';
-import { config as loadDotEnv } from 'dotenv';
 import { configureStaticSiteCommand } from '../../../clients/static-site/src/command-options.js';
 import {
   apiCommand,
@@ -26,6 +25,7 @@ import {
 } from '../../domains/comparisons/comparisons.commands.js';
 import { configCommand } from '../../domains/config/config.commands.js';
 import { loadConfig } from '../../domains/config/config-loader.js';
+import { loadEnvironmentFile } from '../../domains/config/environment-file.js';
 import { doctorCommand } from '../../domains/diagnostics/doctor.commands.js';
 import { getContext } from '../../domains/diagnostics/environment-context.js';
 import {
@@ -357,11 +357,6 @@ function normalizeJsonArgv(argv, commandNames) {
   }
 
   return normalizedArgv;
-}
-
-function loadEnvironmentFile() {
-  let quiet = process.env.DOTENV_QUIET ?? process.env.DOTENV_CONFIG_QUIET;
-  loadDotEnv({ quiet: quiet ?? true });
 }
 
 function findNestedCommandRequest(

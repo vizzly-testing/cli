@@ -1,4 +1,10 @@
-import 'dotenv/config';
+import { loadEnvironmentFile } from './domains/config/environment-file.js';
+
+loadEnvironmentFile({
+  testProcess:
+    Boolean(process.env.VIZZLY_CAPTURE_TOKEN) ||
+    process.env.VIZZLY_ENABLED === 'false',
+});
 
 /**
  * Vizzly CLI & SDK - Main exports

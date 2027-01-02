@@ -1,11 +1,8 @@
+import { join } from 'node:path';
 import {
-  appendFileSync,
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  writeFileSync,
-} from 'node:fs';
-import { dirname, join } from 'node:path';
+  appendToFileSync,
+  createArtifactFiles,
+} from '../../shared/artifact-files.js';
 
 /**
  * Session management for build context
@@ -46,6 +43,8 @@ export function getSessionPath(cwd = process.cwd()) {
 export function writeSession(context, options = {}) {
   let { cwd = process.cwd(), env = process.env } = options;
 
+  if (/[\r\n]/.test(context.buildId))
+    throw new Error('Build ID must be a single line');
   let session = {
     buildId: context.buildId,
     branch: context.branch || null,
@@ -54,26 +53,20 @@ export function writeSession(context, options = {}) {
     createdAt: new Date().toISOString(),
   };
 
-  // Write session file
-  let sessionPath = getSessionPath(cwd);
-  let sessionDir = dirname(sessionPath);
-
-  if (!existsSync(sessionDir)) {
-    mkdirSync(sessionDir, { recursive: true });
-  }
-
-  writeFileSync(sessionPath, `${JSON.stringify(session, null, 2)}\n`, {
-    mode: 0o600,
-  });
+  createArtifactFiles(cwd).writeFileSync(
+    getSessionPath(cwd),
+    `${JSON.stringify(session, null, 2)}\n`,
+    { mode: 0o600, createParents: true }
+  );
 
   // Write to GitHub Actions environment
   if (env.GITHUB_ENV) {
-    appendFileSync(env.GITHUB_ENV, `VIZZLY_BUILD_ID=${context.buildId}\n`);
+    appendToFileSync(env.GITHUB_ENV, `VIZZLY_BUILD_ID=${context.buildId}\n`);
   }
 
   // Also write to GitHub Actions output if we're in a step
   if (env.GITHUB_OUTPUT) {
-    appendFileSync(env.GITHUB_OUTPUT, `build-id=${context.buildId}\n`);
+    appendToFileSync(env.GITHUB_OUTPUT, `build-id=${context.buildId}\n`);
   }
 }
 
@@ -110,12 +103,8 @@ export function readSession(options = {}) {
   // Try session file
   let sessionPath = getSessionPath(cwd);
 
-  if (!existsSync(sessionPath)) {
-    return null;
-  }
-
   try {
-    let content = readFileSync(sessionPath, 'utf-8');
+    let content = createArtifactFiles(cwd).readFileSync(sessionPath, 'utf-8');
     let session = JSON.parse(content);
 
     // Validate required field
@@ -165,9 +154,7 @@ export function clearSession(options = {}) {
   let sessionPath = getSessionPath(cwd);
 
   try {
-    if (existsSync(sessionPath)) {
-      writeFileSync(sessionPath, '');
-    }
+    createArtifactFiles(cwd).unlinkSync(sessionPath);
   } catch {
     // Ignore errors
   }

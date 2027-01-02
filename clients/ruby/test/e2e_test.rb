@@ -118,21 +118,13 @@ module E2ETestHelpers
     Vizzly.screenshot(name, image_data, options)
   end
 
-  # Check if running in cloud mode (vizzly run) vs TDD mode (vizzly tdd run)
-  # Cloud mode returns { success: true } without a status field
-  # TDD mode returns comparison results with status field
-  def cloud_mode?
-    token = ENV.fetch('VIZZLY_TOKEN', nil)
-    token && !token.empty?
-  end
-
   def assert_screenshot_result(result)
-    assert result, 'Expected screenshot result to be non-nil'
-    if cloud_mode?
-      assert result['success'], "Expected success to be true in cloud mode, got: #{result.inspect}"
+    assert_kind_of Hash, result
+    if result['tddMode']
+      assert_includes %w[new match], result['status']
     else
-      assert %w[new match].include?(result['status']),
-             "Expected status 'new' or 'match', got: #{result['status']}"
+      assert_equal true, result['success']
+      assert_equal true, result['queued']
     end
   end
 end
